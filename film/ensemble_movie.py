@@ -299,6 +299,7 @@ def renderer_version():
         HERE / "ensemble_render.py",
         HERE / "ensemble_movie.py",
         HERE / "staging.py",
+        HERE / "cargo.py",
         HERE / "blocking.py",
         HERE / "character_props.py",
         HERE / "rig_contacts.py",

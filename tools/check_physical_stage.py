@@ -1,4 +1,4 @@
-"""Exercise twenty independent Blender setups with different cast scales and camera angles.
+"""Exercise twenty-four independent Blender setups with different cast scales and camera angles.
 
 blender -b -t 4 --python-exit-code 1 --python tools/check_physical_stage.py -- OUTPUT
 """
@@ -54,7 +54,7 @@ def run(out):
         animate.save_asset(dict(kind="character", path=str(path), coat=look["coat"], role="lead", look=look))
         assets[key] = dict(path=str(path))
     result = []
-    for category in ("handoff", "display", "boundary", "tether", "ride"):
+    for category in ("handoff", "display", "boundary", "tether", "ride", "convey"):
         for variation in range(4):
             label = f"{category}-{variation + 1}"
             try:
@@ -131,6 +131,35 @@ def run(out):
                         dict(kind="tether", actor="porter", subject="winch", target="cloud", start=0, end=1)
                     ]
                     cam.update(focus=["porter", "winch", "cloud"], size=4)
+                elif category == "convey":
+                    cast = []
+                    items = [
+                        prop("dock-a", "stand", [-1.55, 0, 0]),
+                        prop("dock-b", "stand", [1.55, 0, 0]),
+                        prop("mail", "parcel", [-1.55, 0, 0.915], 0.72, "coral", "FRAGILE"),
+                    ]
+                    events = [
+                        dict(
+                            id="dock-b",
+                            anchor="",
+                            to=[1.8, 0.22, 0.28 + variation * 0.14],
+                            spin=variation * 13,
+                            text="",
+                            start=0,
+                            end=1,
+                        )
+                    ]
+                    actions = [
+                        dict(
+                            kind="convey",
+                            actor="dock-a",
+                            subject="mail",
+                            target="dock-b",
+                            start=0.08,
+                            end=0.94,
+                        )
+                    ]
+                    cam.update(focus=["dock-a", "mail", "dock-b"], size=5)
                 else:
                     cast = cast[:1]
                     cast[0].update(at=[0, 0], to=[0, 0], mount=dict(prop="carrier", socket="basket"))

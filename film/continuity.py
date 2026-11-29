@@ -4,7 +4,7 @@ import hashlib
 import json
 from . import planning as p
 
-ACTION_KINDS = "handoff tether display vanish inscribe append"
+ACTION_KINDS = "handoff convey tether display vanish inscribe append"
 CLAIMS = p.obj(beats=p.arr(p.obj(number=p.I, claims=p.arr(p.obj(kind=p.choices(ACTION_KINDS), words=p.S)))))
 LISTEN = p.obj(verdict=p.choices("pass revise"), problem=p.S, correction=p.S)
 
@@ -30,7 +30,7 @@ def claims(job, story):
         "spoken-actions-" + signature([ACTION_KINDS, lines]),
         CLAIMS,
         "Read these spoken passages without their direction. Identify every physical transfer of an item "
-        "between people (handoff), being pulled by a visible line (tether), a person shown on a device "
+        "between people (handoff), a load traveling between carriers or containers (convey), being pulled by a visible line (tether), a person shown on a device "
         "(display), an object disappearing (vanish), changed written text or number (inscribe), or a new entry added to a list, panel or register (append). "
         "Split conjunctions and repeated transfers into individual events, in spoken order. "
         "Each claim quotes contiguous words from its passage. Ordinary camera views and ordinary walking "

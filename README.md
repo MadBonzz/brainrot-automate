@@ -210,7 +210,7 @@ To screen a finished ensemble or screenplay edit with your signed-in ChatGPT CLI
 
 ## Verify staged actions and the finished cut
 
-Generated ensemble direction includes timed actions for a handoff, a tethered pull, a person shown on a device, a disappearance, new lettering, or an addition to an existing directory. State carries across cuts. A rider can occupy a named socket on a moving prop. A boundary records which side residents may occupy. Authored native takes also use the cast and solid-prop clearance pass. While an actor listens, leave limb cues empty.
+Generated ensemble direction includes timed actions for a handoff, cargo moving between supports, a tethered pull, a person shown on a device, a disappearance, new lettering, or an addition to an existing directory. State carries across cuts. A rider can occupy a named socket on a moving prop. A boundary records which side residents may occupy. Authored native takes also use the cast and solid-prop clearance pass. While an actor listens, leave limb cues empty.
 
 Final ensemble renders run a narration-only continuity reading, a comparison of the decoded speech against the recordings, and a clause-by-clause reading of the encoded images. A rejected edit remains playable as `review-candidate.mp4`. Generated episodes can be revised twice. Saved plans report the findings for editing. Use `--verify` to run the same checks on previews. Preview and explicit demo renders can run offline.
 
@@ -223,4 +223,4 @@ blender -b -t 4 --python-exit-code 1 --python tools/check_physical_stage.py -- r
 python tools/reference_trial.py source-movies review/reference --quality preview
 ```
 
-The staging check renders 20 setups at varied actor scales and camera angles. The hand check measures both hands against the torso in 38 frames of each saved performance. The reference trial uses the 20 previously unused video IDs in `tests/fixtures/reference_holdout.json`. Supply each ID's original MP4 and a corresponding UTF-8 `.txt` transcript. Its results distinguish missing source material, a blocked generation, a cut needing revision and a cut meeting its source criteria. Frame sampling can miss fast action between observations.
+The staging check renders 24 setups at varied actor scales and camera angles. The hand check measures both hands against the torso in 38 frames of each saved performance. The reference trial uses the 20 previously unused video IDs in `tests/fixtures/reference_holdout.json`. Supply each ID's original MP4 and a corresponding UTF-8 `.txt` transcript. Its results distinguish missing source material, a blocked generation, a cut needing revision and a cut meeting its source criteria. Frame sampling can miss fast action between observations.

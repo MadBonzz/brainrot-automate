@@ -3,6 +3,7 @@
 from copy import deepcopy
 from math import dist, hypot
 from .blocking import position
+from . import cargo
 
 
 def movement_fraction(actor, t):
@@ -128,13 +129,20 @@ def compile_shot(shot, heights, props, before):
         start, end = action["start"], action["end"]
         if not 0 <= start < end <= 1:
             raise ValueError("A physical action needs increasing times within its shot.")
-        if actor not in actors or subject not in props or props[subject]["place"] != shot["place"]:
+        if (
+            (kind != "convey" and actor not in actors)
+            or subject not in props
+            or props[subject]["place"] != shot["place"]
+        ):
             raise ValueError(f"Unknown performer or local evidence object for {kind}.")
         if start < previous_end:
             raise ValueError("Stage compound claims in order so each has a readable camera interval.")
         previous_end = end
         seen = {actor, subject}
-        if kind == "handoff":
+        if kind == "convey":
+            cargo.configure(shot, action, props, before)
+            seen.add(target)
+        elif kind == "handoff":
             if target not in actors or target == actor:
                 raise ValueError("A handoff needs two different onstage owners.")
             events = [e for e in shot["events"] if e["id"] == subject and e["end"] <= start]
@@ -296,7 +304,14 @@ def compile_direction(direction):
                 connected.add(name)
         if power:
             staged = dict(staged, screen_power=power)
+        existing = {
+            k: v["dock"] for k, v in before.items() if v.get("dock") and props[k]["place"] == shot["place"]
+        }
+        if existing:
+            staged = dict(staged, initial_cargo=existing)
         shots.append(staged)
         for event in staged["events"]:
             before[event["id"]] = event
+        for item, route in staged.get("cargo_routes", {}).items():
+            before[item] = dict(before[item], dock=route[-1]["target"])
     return dict(direction, shots=shots)

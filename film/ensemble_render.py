@@ -438,6 +438,57 @@ def place_props(spec, props, rigs, frames, assets):
     return targets
 
 
+def move_cargo(scene, shot, props, targets, rigs):
+    from film.cargo import socket
+
+    by_id = {p["id"]: p for p in props}
+    routes = shot.get("cargo_routes", {})
+    previous = shot.get("initial_cargo", {})
+    from graphlib import TopologicalSorter
+
+    shipments = previous.keys() | routes.keys()
+    supports = {
+        k: ({previous[k]} if k in previous else set())
+        | {a[side] for a in routes.get(k, []) for side in ("actor", "target")}
+        for k in sorted(shipments)
+    }
+    for item in TopologicalSorter(supports).static_order():
+        if item not in shipments:
+            continue
+        route = routes.get(item, [])
+        # A separately authored pick-up or exit supersedes a support in subsequent shots.
+        release = next((e for e in shot["events"] if e["id"] == item), None)
+        if route and release:
+            raise ValueError("Give cargo and its subsequent pickup separate action intervals.")
+        root = targets[item][0]
+
+        def point(key):
+            return targets[key][0].matrix_world @ Vector(socket(by_id[key]))
+
+        for frame in range(1, scene.frame_end + 1):
+            t = (frame - 1) / max(1, scene.frame_end - 1)
+            if release and t >= release["end"]:
+                break
+            scene.frame_set(frame)
+            sender = previous.get(item) or route[0]["actor"]
+            pos = point(sender)
+            for action in route:
+                if t < action["start"]:
+                    break
+                u = progress(t, action["start"], action["end"])
+                pos = point(action["actor"]).lerp(point(action["target"]), u)
+                if t < action["end"]:
+                    break
+            if release and t >= release["start"]:
+                end = Vector(release["to"])
+                if release["anchor"]:
+                    who, joint = release["anchor"].split("@")
+                    end = rigs[who][joint].matrix_world @ end
+                pos = pos.lerp(end, progress(t, release["start"], release["end"]))
+            root.location = pos
+            root.keyframe_insert(data_path="location", frame=frame)
+
+
 CAMERA_OFFSETS = (
     (0, 0),
     (-15, 2),
@@ -707,6 +758,7 @@ def shoot(spec, plan):
     protect_hands(scene, rigs)
     props = [dict(p, wall_color=place["wall"]) for p in plan["props"] if p["place"] == shot["place"]]
     targets.update(place_props(spec, props, rigs, frames, plan["assets"]))
+    move_cargo(scene,shot,props,targets,rigs)
     for link in shot.get("links", []):
         cable = art.part((0, 0, 0), (0.04, 0.04, 1), "E4E9EF", shape="cylinder")
         cable["pull_subject"] = link["subject"]

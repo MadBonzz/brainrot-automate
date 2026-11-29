@@ -42,7 +42,26 @@ def check(scene, shot, targets, rigs, visible):
             if not pieces:
                 raise ValueError(f"{action['subject']} has no visible geometry at frame {frame}.")
             point = p.translation + Vector((0, 0, height))
-            if kind == "display":
+            if kind == "convey":
+                material = shot["cargo_sockets"]
+                source, dest = action["actor"], action["target"]
+                a = targets[source][0].matrix_world @ Vector(material[source])
+                b = targets[dest][0].matrix_world @ Vector(material[dest])
+                span = b - a
+                if span.length < 0.65:
+                    raise ValueError("The two loading points overlap in world space.")
+                along = (p.translation - a).dot(span) / span.length_squared
+                if abs(along - fraction) > 0.18 or not readable(scene, cam, graph, prop, point, visible):
+                    raise ValueError(
+                        f"The cargo cannot be seen traveling between its supports at frame {frame}."
+                    )
+                if not all(
+                    readable(scene, cam, graph, targets[k][0], x, visible)
+                    for k, x in [(source, a), (dest, b)]
+                    if (p.translation - x).length > 0.35
+                ):
+                    raise ValueError("A cargo loading point is cut off or obstructed.")
+            elif kind == "display":
                 eyes = [o for o in pieces if o.get("display_eye")]
                 power = shot.get("screen_power", {}).get(action["subject"], {"start": 0})
                 if power is None or frame < 1 + round(power["start"] * (scene.frame_end - 1)):

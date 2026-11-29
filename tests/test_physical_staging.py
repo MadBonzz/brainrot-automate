@@ -135,6 +135,24 @@ class StagingTests(unittest.TestCase):
         self.assertAlmostEqual(states[1]["start"], 0.29)
         self.assertEqual(states[2]["start"], 0)
 
+    def test_cargo_changes_carrier_and_follows_it_on_the_next_cut(self):
+        d = design()
+        s = d["shots"][0]
+        d["props"][1]["at"] = [-2, 0, 0.915]
+        for name, x in (("pier", -2), ("ship", 2)):
+            d["props"].append(dict(id=name, kind="stand", at=[x, 0, 0], scale=1, place="room", text=""))
+        s["physical"]["actions"] = [
+            dict(kind="convey", actor="pier", subject="item", target="ship", start=0.1, end=0.96)
+        ]
+        empty = deepcopy(s)
+        empty["physical"]["actions"] = []
+        d["shots"].append(empty)
+        result = staging.compile_direction(d)["shots"]
+        self.assertEqual(result[1]["initial_cargo"], {"item": "ship"})
+        d["shots"].append(s)
+        with self.assertRaisesRegex(ValueError, "received it"):
+            staging.compile_direction(d)
+
     def test_spoken_anchor_moves_geometry_and_receipt_together(self):
         from film.ensemble_movie import synchronized
 
