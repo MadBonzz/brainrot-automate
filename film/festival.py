@@ -233,17 +233,18 @@ def street_life(place, clock, frames, fps):
         for frame in sorted({1, frames, *range(1, frames + 1, 4)}):
             sec = clock + (frame - 1) / fps
             x, velocity = crowd_path(sec, j, home, 0.56 if life == "shoppers" else 0.12)
-            root.location.x = x
+            root.location.x = x if life == "shoppers" else home
             root.rotation_euler.z = 1.28 * velocity if life == "shoppers" else -side * 0.29
             root.keyframe_insert(data_path="location", frame=frame, index=0)
             root.keyframe_insert(data_path="rotation_euler", frame=frame, index=2)
             for k, (arm, leg) in enumerate(zip(arms, legs)):
                 swing = sin(sec * (4.0 + j % 3 * 0.4) + j + k * pi)
-                if life == "audience":
-                    arm.rotation_euler.x = -1.06 + 0.19 * swing
-                    arm.rotation_euler.y = (1 if k else -1) * (0.36 + 0.29 * cos(sec * 5.4 + j))
+                if life == "shoppers":
+                    arm.rotation_euler.x = -0.16 + 0.26 * swing * abs(velocity)
+                elif life == "workers" and k == 1:
+                    arm.rotation_euler.x = -0.65
                 else:
-                    arm.rotation_euler.x = -0.50 + 0.46 * swing
+                    arm.rotation_euler.x = -0.10
                 leg.rotation_euler.x = 0.37 * swing * abs(velocity) if life == "shoppers" else 0
                 arm.keyframe_insert(data_path="rotation_euler", frame=frame)
                 leg.keyframe_insert(data_path="rotation_euler", frame=frame, index=0)

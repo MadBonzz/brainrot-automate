@@ -206,3 +206,21 @@ For an existing ensemble job, use `--resume JOB --quality review --screenplay PA
 
 To screen a finished ensemble or screenplay edit with your signed-in ChatGPT CLI, run
 `python -m film.visual_review path/to/movie.mp4`. The first pass receives pictures sampled across each spoken line. It describes the visible action before receiving the script. A second pass compares those observations to every line in order and flags unclear contact, contradictory staging and breaks in the story. The result is `model-visual-review.json` beside the movie. Use `--frames-only` to produce the pictures locally without model calls. Fast actions can fall between samples. The cue player lets you replay those passages at the movie's frame rate.
+
+
+## Verify staged actions and the finished cut
+
+Generated ensemble direction includes timed actions for a handoff, a tethered pull, a person shown on a device, a disappearance, new lettering, or an addition to an existing directory. State carries across cuts. A rider can occupy a named socket on a moving prop. A boundary records which side residents may occupy. Authored native takes also use the cast and solid-prop clearance pass. While an actor listens, leave limb cues empty.
+
+Final ensemble renders run a narration-only continuity reading, a comparison of the decoded speech against the recordings, and a clause-by-clause reading of the encoded images. A rejected edit remains playable as `review-candidate.mp4`. Generated episodes can be revised twice. Saved plans report the findings for editing. Use `--verify` to run the same checks on previews. Preview and explicit demo renders can run offline.
+
+From the repository root, these commands exercise the renderer independently of the model, then run the separate reference comparison with your signed-in Codex CLI.
+
+```bash
+python -m unittest discover -s tests
+blender -b -t 4 --python-exit-code 1 --python tools/check_hand_clearance.py -- review/hands.json
+blender -b -t 4 --python-exit-code 1 --python tools/check_physical_stage.py -- review/staging
+python tools/reference_trial.py source-movies review/reference --quality preview
+```
+
+The staging check renders 20 setups at varied actor scales and camera angles. The hand check measures both hands against the torso in 38 frames of each saved performance. The reference trial uses the 20 previously unused video IDs in `tests/fixtures/reference_holdout.json`. Supply each ID's original MP4 and a corresponding UTF-8 `.txt` transcript. Its results distinguish missing source material, a blocked generation, a cut needing revision and a cut meeting its source criteria. Frame sampling can miss fast action between observations.

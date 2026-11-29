@@ -9,6 +9,7 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 import animate as art
 from world_art import city, practical, chest_badge
 from festival import street_life, practical_motion, contact_accent
@@ -123,7 +124,7 @@ def perform(a, look, asset, recipes, frames, fps, clock, sightline):
             ease(t),
         )
         moving = 0
-        if dist > 0.015:
+        if dist > 0.015 and not a.get("carried_motion"):
             span = max(0.01, (end - start) * 0.17)
             moving = progress(t, start - span, start + span) * (1 - progress(t, end - span, end + span))
             angle += phi(atan2(dx, -dy) - angle) * moving
@@ -174,10 +175,10 @@ def perform(a, look, asset, recipes, frames, fps, clock, sightline):
             add(
                 "arm" + str(side),
                 "delta_rotation_euler.y",
-                -side * (0.074 + 0.032 * cos(sec * 2.5 + phase)),
+                -side * 0.074,
             )
             add(
-                "elbow" + str(side), "delta_rotation_euler.x", -0.12 - 0.045 * cos(sec * 2.2 + phase + side)
+                "elbow" + str(side), "delta_rotation_euler.x", -0.12
             )
             # In stance the sole stays at the planted longitudinal coordinate. During swing it lifts and passes.
             stride = 1.12
@@ -259,12 +260,55 @@ def perform(a, look, asset, recipes, frames, fps, clock, sightline):
     return rig
 
 
-def place_props(spec, props, rigs, frames):
+def carry_passengers(scene, spec, rigs):
+    for mount in spec["shot"].get("mounts", []):
+        carrier = mount["prop"]
+        base = spec["before"][carrier]
+        events = [e for e in spec["shot"]["events"] if e["id"] == carrier]
+        root = rigs[mount["actor"]]["root"]
+        for frame in range(1, scene.frame_end + 1):
+            t = (frame - 1) / max(1, scene.frame_end - 1)
+            a, b, u = base, base, 0
+            for event in events:
+                if t < event["start"]:
+                    break
+                b = event
+                u = progress(t, event["start"], event["end"])
+                if u < 1:
+                    break
+                a = event
+            loc = Vector(a["to"]).lerp(Vector(b["to"]), u)
+            yaw = radians(a["spin"]) + phi(radians(b["spin"] - a["spin"])) * u
+            x, y, z = mount["offset"]
+            root.location = loc + Vector((x * cos(yaw) - y * sin(yaw), x * sin(yaw) + y * cos(yaw), z))
+            root.keyframe_insert(data_path="location", frame=frame)
+
+
+def place_props(spec, props, rigs, frames, assets):
     targets = {}
     for p in props:
         name = p["id"]
         old = spec["before"][name]
+        if p["kind"] == "elevator":
+            p = dict(p,directory=bool(p["text"]) or any(e["id"]==name and e["text"] for e in spec["shot"]["events"]) or bool(old["text"]))
         root, letters, center = practical(p)
+        if p["kind"] == "parcel":
+            # Contrasting outline on the small item's grip edges, visible against clothing.
+            for side in (-1, 1):
+                art.part((side * 0.35, -0.274, 0.27), (0.025, 0.014, 0.5), "navy", root)
+        if p.get("depicts"):
+            image_rig = art.actor(assets[p["depicts"]]["path"], 0, 0, "calm")
+            for side in (-1, 1):
+                image_rig[f"eye{side}"]["display_eye"] = True
+            portrait = image_rig["root"]
+            portrait.parent = root
+            portrait.scale = (0.78, 0.035, 0.78)
+            portrait.location = (0, -0.13, -0.55)
+            # The miniature is a waist-up image entirely inside the lit panel.
+            for side in (-1, 1):
+                for piece in image_rig[f"leg{side}"].children_recursive:
+                    piece["screen_crop"] = True
+                    piece.hide_render = True
         for piece in root.children:
             if "oscillator" in piece and old["text"] != "STILL":
                 axis, amplitude, phase, rate = piece["oscillator"]
@@ -296,6 +340,9 @@ def place_props(spec, props, rigs, frames):
                 if o.get("paint_gap"):
                     o.delta_location.z = -0.28 if state["text"] == "GAP" else 0
                     o.keyframe_insert(data_path="delta_location", index=2, frame=frame)
+                if o.get("door_hinge"):
+                    o.rotation_euler.z = radians(88) if state["text"] == "OPEN" else 0
+                    o.keyframe_insert(data_path="rotation_euler",index=2,frame=frame)
                 if "hatch_leaf" in o:
                     o.delta_location.x = o["hatch_leaf"] * (0.68 if state["text"] == "OPEN" else 0)
                     o.keyframe_insert(data_path="delta_location", index=0, frame=frame)
@@ -311,7 +358,7 @@ def place_props(spec, props, rigs, frames):
             leaves(e, g)
             old = e
         previous = spec["before"][name]
-        if previous["anchor"] or any(e["anchor"] for e in events):
+        if events or previous["anchor"]:
             keyed.update(range(1, frames + 1, 2))
         last_angle = None
         visibility = {}
@@ -341,11 +388,12 @@ def place_props(spec, props, rigs, frames):
             last_angle = yaw
             root.keyframe_insert(data_path="location", frame=f)
             root.keyframe_insert(data_path="rotation_euler", index=2, frame=f)
-            invisible = hidden if fraction < 0.5 else hidden2
+            active = source if fraction < 0.5 else dest
+            invisible = (hidden if fraction < .5 else hidden2) or active.get("absent",False)
             if f == 1 or invisible != last_hidden:
                 visibility[f] = invisible
                 for o in root.children_recursive:
-                    o.hide_render = invisible
+                    o.hide_render = invisible or bool(o.get("screen_crop"))
                     o.keyframe_insert(data_path="hide_render", frame=f)
             last_hidden = invisible
         if letters:
@@ -356,6 +404,17 @@ def place_props(spec, props, rigs, frames):
                 bpy.context.collection.objects.link(o)
                 o.data.body = body
                 o.data.size = min(letters.data.size, 2.4 / max(1, max(map(len, body.splitlines() or [""]))))
+                if body and letters.get("lettering_width"):
+                    bpy.context.view_layer.update()
+                    local_width = max(v[0] for v in o.bound_box) - min(v[0] for v in o.bound_box)
+                    if local_width > 0:
+                        o.data.size *= min(1, letters["lettering_width"] / local_width)
+                    if letters.get("lettering_height"):
+                        bpy.context.view_layer.update()
+                        local_height = max(v[1] for v in o.bound_box) - min(v[1] for v in o.bound_box)
+                        if local_height > 0:
+                            o.data.size *= min(1, letters["lettering_height"] / local_height)
+                o["inscription"] = True
                 if letters.animation_data:
                     o.animation_data_clear()
                 end = states[i + 1][0] if i + 1 < len(states) else frames + 1
@@ -388,77 +447,148 @@ CAMERA_OFFSETS = (
 )
 
 
-def camera_clearance(scene, camera, f, end, targets, rigs, looks):
-    """Test lines of sight through foreground bodies at three points without changing angle mid-shot."""
+def camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch):
     focus = camera["focus"]
-    if len(focus) > 2:
+    locs = [
+        targets[i][0].evaluated_get(graph).matrix_world.translation + Vector((0, 0, targets[i][1]))
+        for i in focus
+    ]
+    grasp = camera.get("detail", {}).get("wrists", [])
+    if grasp:
+        locs = [locs[0]]
+        for endpoint in grasp:
+            actor, joint = endpoint.split("@")
+            locs.append(rigs[actor][joint].evaluated_get(graph).matrix_world.translation.copy())
+    if camera.get("detail", {}).get("kind") == "panel":
+        panel = targets[focus[0]][0].evaluated_get(graph).matrix_world
+        aim = panel @ Vector((0, -0.13, 0.79))
+        normal = panel.to_quaternion() @ Vector((0, -1, 0))
+        return aim + normal * camera["size"] * camera.get("panel_lens", 17) / 36, aim
+    aim = sum(locs, Vector()) / len(locs)
+    if len(focus) == 1 and focus[0] in rigs and camera["size"] <= 2.3:
+        aim.z += 0.43 * looks[focus[0]]["height"]
+    move = camera.get("move", "arc" if camera["drift"] else "follow")
+    angle = radians(camera["angle"] + yaw + (camera["drift"] * (ease(v) - 0.5) if move == "arc" else 0))
+    el = radians(camera["elevation"] + pitch)
+    width = camera_width(camera["size"], v, move)
+    right = Vector((cos(angle), sin(angle), 0))
+    forward = Vector((sin(angle) * cos(el), -cos(angle) * cos(el), sin(el)))
+    if len(locs) > 1:
+        # A target closer to a perspective lens has a smaller usable field of view.
+        width = max(
+            [width]
+            + [
+                2 * abs((loc - aim).dot(right)) + 1.24 + max(0, (loc - aim).dot(forward)) * 36 / 34
+                for loc in locs
+            ]
+        )
+    else:
+        width = max(width, targets[focus[0]][0].get("readable_width", 0))
+    return aim + forward * width * 34 / 36, aim
+
+
+def visible(scene, graph, origin, point, owner):
+    ray = point - origin
+    if ray.length < 0.001:
+        return False
+    direction = ray.normalized()
+    for _ in range(32):
+        hit, loc, _, _, obj, _ = scene.ray_cast(
+            graph, origin, direction, distance=(point - origin).length + 0.018
+        )
+        if not hit:
+            return True
+        if obj.evaluated_get(graph).hide_render:
+            origin = loc + direction * 0.003
+            if (point - origin).dot(direction) <= 0:
+                return True
+            continue
+        node = obj.original
+        while node and node != owner:
+            node = node.parent
+        return node is not None or (loc - point).length < 0.028
+    return False
+
+
+def panel_lens(scene, camera, f, end, targets, rigs, looks):
+    obj = targets[camera["focus"][0]][0]
+    for lens in (24, 17, 12, 8, 5):
+        clear = True
+        for frame in sorted({f, (f + end) // 2, end}):
+            scene.frame_set(frame)
+            graph = bpy.context.evaluated_depsgraph_get()
+            mat = obj.evaluated_get(graph).matrix_world
+            origin, _ = camera_pose(dict(camera, panel_lens=lens), targets, rigs, looks, graph, 0, 0, 0)
+            points = [mat @ Vector((x, -0.085, z)) for x in (-0.84, 0, 0.84) for z in (0.15, 0.82, 1.45)]
+            if not all(visible(scene, graph, origin, p, obj) for p in points):
+                clear = False
+                break
+        if clear:
+            return lens
+    raise ValueError(f"The display {obj.name} is physically obstructed. Change its mount or clear the panel.")
+
+
+def camera_clearance(scene, camera, f, end, targets, rigs, looks):
+    detail = camera.get("detail", {}).get("kind")
+    if detail == "panel":
         return 0, 0
-    samples = []
-    for frame in sorted({f, (f + end) // 2, end}):
+    options = CAMERA_OFFSETS[:3] if detail == "grasp" else CAMERA_OFFSETS
+    if detail == "tether":
+        options = (*options, (-82, 0), (82, 0), (-105, 8), (105, 8), (0, -12), (33, -10), (-33, -10))
+    scores = [0.025 * abs(yaw) + 0.03 * abs(pitch) for yaw, pitch in options]
+    ticks = {round(f + (end - f) * k / 6) for k in range(7)}
+    if detail == "tether":
+        ticks.update(round(f + (end - f) * u) for u in (0.06, 0.52, 0.94))
+    for frame in sorted(ticks):
         scene.frame_set(frame)
         graph = bpy.context.evaluated_depsgraph_get()
-        dots = [
-            targets[i][0].evaluated_get(graph).matrix_world.translation + Vector((0, 0, targets[i][1]))
-            for i in focus
-        ]
-        bodies = [
-            (rig["root"].evaluated_get(graph).matrix_world.translation.copy(), looks[i]["height"])
-            for i, rig in rigs.items()
-            if i not in focus
-        ]
-        angles = []
-        for yaw, pitch in CAMERA_OFFSETS:
-            angle = radians(camera["angle"] + yaw)
-            el = radians(camera["elevation"] + pitch)
-            direction = Vector((sin(angle) * cos(el), -cos(angle) * cos(el), sin(el)))
-            center = sum(dots, Vector()) / len(dots)
-            origin = center + direction * camera["size"] * (34 / 36)
-            blocked = 0
-            for name, dot in zip(focus, dots):
-                # A mark is deliberately invisible. Held props can be occluded by their own actor.
-                # Test above/below center to avoid a single finger or stray petal deciding the shot.
-                root = targets[name][0]
-                if root.get("camera_interest"):
-                    root = root.parent
-                for dz in (-0.09, 0.09):
-                    endpoint = dot + Vector((0, 0, dz))
-                    ray = endpoint - origin
-                    if ray.length < 0.01:
-                        continue
-                    hit, loc, normal, index, obj, matrix = scene.ray_cast(
-                        graph, origin, ray.normalized(), distance=ray.length
+        evidence = []
+        if detail == "tether":
+            cable = next(
+                o
+                for o in scene.objects
+                if o.get("pull_subject") == camera["detail"]["subject"]
+                and o.get("pull_actor") == camera["detail"]["actor"]
+            )
+            if not cable.hide_render:
+                matrix = cable.evaluated_get(graph).matrix_world
+                for portion in (-0.25, 0, 0.25):
+                    evidence.extend([(matrix @ Vector((0, 0, portion)), cable)] * 4)
+        for key in camera["focus"]:
+            obj, height = targets[key]
+            if key in rigs and camera.get("detail", {}).get("wrists"):
+                for endpoint in camera["detail"]["wrists"]:
+                    actor, joint = endpoint.split("@")
+                    if key == actor:
+                        wrist = rigs[actor][joint]
+                        evidence.append((wrist.evaluated_get(graph).matrix_world.translation.copy(), wrist))
+            elif key in rigs:
+                for side in (-1, 1):
+                    eye = rigs[key]["eye" + str(side)]
+                    evidence.append(
+                        (eye.evaluated_get(graph).matrix_world.translation.copy(), rigs[key]["head"])
                     )
-                    if not hit or (loc - endpoint).length < 0.13:
-                        continue
-                    node = obj.original
-                    while node and node != root:
-                        node = node.parent
-                    if node is None:
-                        blocked += 1
-            angles.append(blocked)
-        samples.append((dots, bodies, angles))
-    choices = []
-    for index, (yaw, pitch) in enumerate(CAMERA_OFFSETS):
-        angle = radians(camera["angle"] + yaw)
-        el = radians(camera["elevation"] + pitch)
-        direction = Vector((sin(angle) * cos(el), -cos(angle) * cos(el), sin(el)))
-        score = 0.002 * abs(yaw) + 0.004 * pitch
-        for dots, bodies, blocked in samples:
-            score += blocked[index] * 0.48
-            origin = sum(dots, Vector()) / len(dots) + direction * camera["size"] * (34 / 36)
-            for dot in dots:
-                ray = origin - dot
-                for base, h in bodies:
-                    # Test the head and the shoulders; ignore intersections behind or past the camera.
-                    for z, r in ((2.10, 0.48), (1.32, 0.54)):
-                        center = base + Vector((0, 0, z * h))
-                        u = (center - dot).dot(ray) / max(0.001, ray.length_squared)
-                        if 0.035 < u < 1:
-                            gap = (dot + u * ray - center).length
-                            score += max(0, 1 - gap / (r * h)) ** 2
-        choices.append((score, yaw, pitch))
-    _, yaw, pitch = min(choices)
-    return yaw, pitch
+            else:
+                landmarks = [o for o in obj.children_recursive if o.get("display_eye")]
+                if landmarks:
+                    matrix = obj.evaluated_get(graph).matrix_world
+                    evidence.extend(
+                        (matrix @ Vector((x, -0.08, z)), obj) for x in (-0.78, 0.78) for z in (0.2, 1.37)
+                    )
+                    evidence.extend(
+                        (eye.evaluated_get(graph).matrix_world.translation.copy(), eye) for eye in landmarks
+                    )
+                else:
+                    middle = obj.evaluated_get(graph).matrix_world.translation + Vector((0, 0, height))
+                    evidence.extend(
+                        (middle + Vector((0, 0, h)), obj.parent if obj.get("camera_interest") else obj)
+                        for h in (-0.045, 0.045)
+                    )
+        v = (frame - f) / max(1, end - f)
+        for i, (yaw, pitch) in enumerate(options):
+            origin, _ = camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch)
+            scores[i] += sum(not visible(scene, graph, origin, point, root) for point, root in evidence)
+    return options[min(range(len(scores)),key=scores.__getitem__)]
 
 
 def shoot(spec, plan):
@@ -482,6 +612,7 @@ def shoot(spec, plan):
     sh.cavity_valley_factor = 0.82
     scene.display.light_direction = (0.46, 0.39, 0.8)
     sh.background_color = art.rgb("B7D0D2")[:3]
+    scene.world.color = sh.background_color
     place = plan["places"][shot["place"]]
     light = place.get("light", "daylight")
     if light != "daylight":
@@ -489,7 +620,8 @@ def shoot(spec, plan):
         scene.view_settings.exposure = 0.48 if light == "late_sun" else -0.10
         sh.studiolight_rotate_z = 1.5 if light == "late_sun" else -0.85
     city(place)
-    street_life(place, spec.get("stage_clock", spec["clock"]), frames, fps)
+    if not shot.get("physical", {}).get("boundaries"):
+        street_life(place, spec.get("stage_clock", spec["clock"]), frames, fps)
     for poly in art.mesh("sphere").polygons:
         poly.use_smooth = True
     rigs = {}
@@ -539,7 +671,7 @@ def shoot(spec, plan):
             g["at"] for g in a.get("gaze", [])
         ]
         rigs[i] = perform(
-            dict(a, notice=noticed),
+            dict(a, notice=noticed, carried_motion=any(link["actor"] == i for link in shot.get("links", []))),
             look,
             plan["assets"][i]["path"],
             plan["motions"],
@@ -549,8 +681,49 @@ def shoot(spec, plan):
             lambda t: sightline(a, t),
         )
         targets[i] = (rigs[i]["root"], 1.57 * look["height"])
-    props = [p for p in plan["props"] if p["place"] == shot["place"]]
-    targets.update(place_props(spec, props, rigs, frames))
+    from rig_contacts import clear_walkways, protect_hands, pose_transfers
+
+    scene.frame_end = frames
+    carry_passengers(scene, spec, rigs)
+    if shot.get("mounts"):
+        from film.staging import check_marks
+
+        local_props = {p["id"]: p for p in plan["props"]}
+        for frame in range(1, frames + 1):
+            scene.frame_set(frame)
+            marks = [
+                (name, *rig["root"].matrix_world.translation, plan["looks"][name]["height"])
+                for name, rig in rigs.items()
+            ]
+            check_marks(marks, shot["physical"]["boundaries"], local_props, (frame - 1) / max(1, frames - 1))
+    if "physical" not in shot:
+        clear_walkways(scene, {k: (r["root"], plan["looks"][k]["height"]) for k, r in rigs.items()})
+    pose_transfers(scene, shot.get("contacts", []), rigs)
+    protect_hands(scene, rigs)
+    props = [dict(p, wall_color=place["wall"]) for p in plan["props"] if p["place"] == shot["place"]]
+    targets.update(place_props(spec, props, rigs, frames, plan["assets"]))
+    for link in shot.get("links", []):
+        cable = art.part((0, 0, 0), (0.04, 0.04, 1), "E4E9EF", shape="cylinder")
+        cable["pull_subject"] = link["subject"]
+        cable["pull_actor"] = link["actor"]
+        scene.frame_set(1)
+        rider = rigs[link["actor"]]
+        anchor = targets[link["subject"]][0]
+        local_anchor = rider["root"].matrix_world.inverted() @ anchor.matrix_world.translation
+        side = 1 if local_anchor.x >= 0 else -1
+        harness = art.part((side * 0.55, -0.12, 0.73), (0.13, 0.23, 0.14), "535E70", rider["spine"])
+        for frame in range(1, frames + 1):
+            scene.frame_set(frame)
+            t = (frame - 1) / max(1, frames - 1)
+            a = harness.matrix_world @ Vector((side * 0.51, -0.2, 0.25))
+            obj, height = targets[link["subject"]]
+            b = obj.matrix_world.translation + Vector((0, 0, height))
+            cable.location = (a + b) / 2
+            cable.scale.z = max(0.001, (b - a).length)
+            cable.rotation_euler = (b - a).to_track_quat("Z", "Y").to_euler()
+            cable.hide_render = not link["start"] <= t <= link["end"]
+            for path in ("location", "rotation_euler", "scale", "hide_render"):
+                cable.keyframe_insert(data_path=path,frame=frame)
     for accent in shot.get("accents", []):
         frame = 1 + round(accent["at"] * (frames - 1))
         obj, height = targets[accent["focus"]]
@@ -576,7 +749,10 @@ def shoot(spec, plan):
             scene.camera = cam
         lens.type = "PERSP"
         lens.sensor_fit = "HORIZONTAL"
-        lens.lens = 34
+        if c.get("detail", {}).get("kind") == "panel":
+            c = dict(c, panel_lens=panel_lens(scene, c, f, end, targets, rigs, plan["looks"]))
+            lens.clip_start = 0.012
+        lens.lens = c.get("panel_lens",34)
         if (
             len(c["focus"]) == 1
             and c["focus"][0] in rigs
@@ -597,29 +773,9 @@ def shoot(spec, plan):
         for k in samples:
             scene.frame_set(k)
             graph = bpy.context.evaluated_depsgraph_get()
-            locs = [
-                o.evaluated_get(graph).matrix_world.translation + Vector((0, 0, h))
-                for o, h in (targets[key] for key in c["focus"])
-            ]
-            aim = sum(locs, Vector()) / len(locs)
-            if len(c["focus"]) == 1 and c["focus"][0] in rigs and c["size"] <= 2.3:
-                aim.z += 0.43 * plan["looks"][c["focus"][0]]["height"]
-            v = (k - f) / max(1, end - f)
-            angle = radians(
-                c["angle"] + yaw_offset + (c["drift"] * (ease(v) - 0.5) if move == "arc" else 0)
+            cam.location, aim = camera_pose(
+                c, targets, rigs, plan["looks"], graph, (k - f) / max(1, end - f), yaw_offset, pitch_offset
             )
-            el = radians(c["elevation"] + pitch_offset)
-            width = camera_width(c["size"], v, move)
-            if len(c["focus"]) == 1:
-                subject = targets[c["focus"][0]][0]
-                # Inserts of lettering must retain both edges, even during a punch-in.
-                width = max(width, subject.get("readable_width", 0.0))
-            if len(locs) > 1:
-                right = Vector((cos(angle), sin(angle), 0))
-                span = max(abs((loc - aim).dot(right)) for loc in locs) * 2
-                width = max(width, span + 1.08)
-            distance = width * lens.lens / lens.sensor_width
-            cam.location = aim + distance * Vector((sin(angle) * cos(el), -cos(angle) * cos(el), sin(el)))
             cam.rotation_euler = (aim - cam.location).to_track_quat("-Z", "Y").to_euler()
             cam.keyframe_insert(data_path="location", frame=k)
             cam.keyframe_insert(data_path="rotation_euler", frame=k)
@@ -645,6 +801,9 @@ def shoot(spec, plan):
         from atmosphere import stage
 
         stage(scene, shot["atmosphere"], frames, fps, spec.get("stage_clock", spec["clock"]))
+    from frame_evidence import check
+
+    scene["verified_actions"] = json.dumps(check(scene,shot,targets,rigs,visible))
     scene.frame_set(1)
     return scene
 

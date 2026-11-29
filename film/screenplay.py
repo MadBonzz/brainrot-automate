@@ -52,9 +52,14 @@ def native_source(selection, timeline, quality):
     return clip, take["frames"]
 
 
-def available_footage(quality, selections):
+def available_footage(quality, selections, stage_version=None):
     timeline_path = quality / "timeline.json"
     if not timeline_path.is_file():
+        return False
+    if (
+        stage_version
+        and json.loads(timeline_path.read_text(encoding="utf8")).get("stage_version") != stage_version
+    ):
         return False
     edit_path = quality / "picture-edit.json"
     timeline = json.loads((edit_path if edit_path.is_file() else timeline_path).read_text(encoding="utf8"))
@@ -228,6 +233,9 @@ def render(plan_file, quality, output, assets, ffmpeg="ffmpeg", blender="blender
                 if "take" in selection:
                     scene = read_take(plan_file.parent, selection["take"])
                     finish = scene.pop("finish", finish)
+                    if finish and re.fullmatch(r"sky:[a-fA-F0-9]{6}", finish):
+                        scene["sky"] = finish[4:]
+                        finish = None
                     move_time = speech_time_map(
                         scene, line["say"], marks, lead / audio.RATE, offset, length, fps
                     )
@@ -247,6 +255,9 @@ def render(plan_file, quality, output, assets, ffmpeg="ffmpeg", blender="blender
                     digest = hashlib.sha256()
                     for module in (
                         "stage_take.py",
+                        "rig_contacts.py",
+                        "practical_light.py",
+                        "surface_art.py",
                         "animate.py",
                         "world_art.py",
                         "story_objects.py",
@@ -471,6 +482,7 @@ def render(plan_file, quality, output, assets, ffmpeg="ffmpeg", blender="blender
         )
         checks = dialogue_check(dest, manifest, ffmpeg, assets)
         movie_digest = movie_hash(dest)
+        shutil.copyfile(staging/"lines.ass",output/"lines.ass")
         dest.replace(output / "movie.mp4")
     data = dict(title=spec["title"], frames=frame, fps=fps, lines=manifest, sha256=movie_digest)
     planning.save(output / "screening.json", data)

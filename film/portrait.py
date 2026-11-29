@@ -8,6 +8,8 @@ def angles(timeline):
     cuts = []
     for index, take in enumerate(timeline["shots"], 1):
         shot = take["shot"]
+        if shot.get("physical", {}).get("actions"):
+            continue
         cast = {a["id"]: a for a in shot["actors"]}
         cameras = shot["cameras"]
         frames = take["frames"]

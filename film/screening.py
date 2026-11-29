@@ -21,7 +21,7 @@ def movie_hash(path):
     return digest.hexdigest()
 
 
-def dialogue_check(movie, lines, ffmpeg, assets):
+def dialogue_check(movie, lines, ffmpeg, assets, accompaniment=None, samples=None):
     """Compare the decoded AAC with each intended recording in multiple speech windows."""
     decoded = array("h")
     decoded.frombytes(
@@ -49,9 +49,25 @@ def dialogue_check(movie, lines, ffmpeg, assets):
     )
     if sys.byteorder != "little":
         decoded.byteswap()
+    backing = None
+    if accompaniment:
+        import tempfile
+
+        with tempfile.TemporaryDirectory(dir=movie.parent) as tmp:
+            path = Path(tmp) / "backing.wav"
+            audio.soundtrack(
+                path, array("h", [0]) * samples, accompaniment["effects"], accompaniment["mood"], assets
+            )
+            backing = audio.read_wave(path)
     rows = []
     for line in lines:
         ref, _ = audio.narration(line["say"], movie.parent, ffmpeg, assets)
+        if line.get("speed", 1) > 1.005:
+            import tempfile
+            from .ensemble_movie import pace_voice
+
+            with tempfile.TemporaryDirectory(dir=movie.parent) as tmp:
+                ref = pace_voice(ref,line["speed"],Path(tmp),ffmpeg)
         at = round(line["speech_start"] * audio.RATE)
         if at + len(ref) > len(decoded):
             raise ValueError(f"Missing end of dialogue at {line['id']}")
@@ -61,6 +77,9 @@ def dialogue_check(movie, lines, ffmpeg, assets):
             stop = min(first + window, len(ref))
             x = ref[first:stop:12]
             y = decoded[at + first : at + stop : 12]
+            if backing is not None:
+                bed = backing[at + first : at + stop : 12]
+                y = [sample-noise for sample,noise in zip(y,bed)]
             xx = sum(v * v for v in x)
             if xx < max(len(x), 1) * 35**2:
                 continue
@@ -120,7 +139,14 @@ def inspect(movie, assets=None, ffmpeg="ffmpeg"):
 
     ffmpeg = shutil.which(ffmpeg) or ffmpeg
     info = json.loads((movie.parent / "screening.json").read_text(encoding="utf8"))
-    checks = dialogue_check(movie, info["lines"], ffmpeg, assets)
+    checks = dialogue_check(
+        movie,
+        info["lines"],
+        ffmpeg,
+        assets,
+        info.get("accompaniment"),
+        round(info["frames"] * audio.RATE / info["fps"]),
+    )
     data = {"sha256": movie_hash(movie), "dialogue": checks}
     (movie.parent / "audio-checks.json").write_text(json.dumps(data, indent=2), encoding="utf8")
     review_page(movie, info)

@@ -81,6 +81,8 @@ class EpisodeTests(unittest.TestCase):
             dict(verdict="revise", problem="Tighten the ending.", correction="Keep the callback."),
             without_seconds,
             dict(verdict="pass", problem="", correction=""),
+            dict(verdict="pass", problem="", correction=""),
+            dict(beats=[dict(number=i, claims=[]) for i in range(1, len(story["beats"]) + 1)]),
             {k: v for k, v in d.items() if k != "shots"},
         ]
         replies += [dict(shots=d["shots"][n : n + 3]) for n in range(0, len(d["shots"]), 3)]

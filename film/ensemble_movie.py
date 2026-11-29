@@ -7,7 +7,7 @@ import json
 import subprocess
 import time
 from pathlib import Path
-from . import assets, audio, planning, storage, ensemble_review, ensemble, grading, vistas, character_props, blocking, portrait
+from . import assets, audio, planning, storage, ensemble_review, ensemble, grading, vistas, character_props, blocking, portrait, staging
 
 HERE = Path(__file__).resolve().parent
 
@@ -158,11 +158,18 @@ def synchronized(shot, line, marks, speed, length):
         return 1
 
     result = deepcopy(shot)
-    timed = [*result["actors"], *result["events"], *result["cameras"]]
+    timed = [
+        *result["actors"],
+        *result["events"],
+        *result["cameras"],
+        *result.get("links", []),
+        *result.get("contacts", []),
+    ]
+    timed.extend(result.get("physical", {}).get("actions", []))
     if "atmosphere" in result:
         timed.append(result["atmosphere"])
     timed.extend(c for a in result["actors"] for c in a["cues"])
-    for item in timed:
+    for item in {id(item): item for item in timed}.values():
         for k in ("start", "end"):
             if k in item:
                 item[k] = mapped(item[k])
@@ -285,10 +292,34 @@ def encode_picture(dst, plan, angles, ffmpeg):
     )
 
 
+def renderer_version():
+    versions = hashlib.sha256()
+    for path in [
+        HERE / "ensemble_render.py",
+        HERE / "ensemble_movie.py",
+        HERE / "staging.py",
+        HERE / "blocking.py",
+        HERE / "character_props.py",
+        HERE / "rig_contacts.py",
+        HERE / "frame_evidence.py",
+        HERE / "festival.py",
+        HERE / "shot_rhythm.py",
+        HERE / "world_art.py",
+        HERE / "story_objects.py",
+        HERE / "story_sets.py",
+        HERE / "surface_art.py",
+        HERE / "atmosphere.py",
+        HERE / "animate.py",
+        *sorted((HERE / "props").glob("*.py")),
+    ]:
+        versions.update(path.read_bytes())
+    return versions.hexdigest()
+
+
 def render(
     job, story, d, quality, blender, ffmpeg, root, directory, names, storyboard=False, prepare_only=False
 ):
-    d = blocking.expand(character_props.expand(d))
+    d = staging.compile_direction(blocking.expand(character_props.expand(d)))
     fps = 30
     ffprobe = str(Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix))
     w, h = {"preview": (432, 768), "review": (720, 1280), "final": (1080, 1920)}[quality]
@@ -328,20 +359,7 @@ def render(
     )
     states = {p["id"]: dict(to=p["at"], text=p["text"], spin=0, anchor="") for p in d["props"]}
     places = {p["id"]: p for p in d["places"]}
-    versions = hashlib.sha256()
-    for path in [
-        HERE / "ensemble_render.py",
-        HERE / "festival.py",
-        HERE / "shot_rhythm.py",
-        HERE / "world_art.py",
-        HERE / "story_objects.py",
-        HERE / "story_sets.py",
-        HERE / "surface_art.py",
-        HERE / "atmosphere.py",
-        HERE / "animate.py",
-        *sorted((HERE / "props").glob("*.py")),
-    ]:
-        versions.update(path.read_bytes())
+    stage_version = renderer_version()
     engine = subprocess.check_output([blender, "--version"], text=True).splitlines()[0]
     shots = []
     location_views = []
@@ -377,7 +395,7 @@ def render(
         capacity = round((offset + count) * audio.RATE / fps) - len(speech)
         clip = raw[:capacity]
         review_lines.append(dict(id=f"beat-{n:02}",start=begin,end=begin+length,speech_start=begin,
-                                speech_end=begin+len(clip)/audio.RATE,say=beat["line"],evidence=beat["visible"]))
+                                speed=speed,speech_end=begin+len(clip)/audio.RATE,say=beat["line"],evidence=beat["visible"]))
         if pickup:
             take = pace_voice(pickup[0], speed, dst, ffmpeg)
             start_sample = min(capacity, max(len(clip), round(pickup_start * audio.RATE)))
@@ -388,7 +406,7 @@ def render(
             review_lines.append(dict(id=f"beat-{n:02}-pickup",start=begin+start_sample/audio.RATE,
                                      end=begin+length,speech_start=begin+start_sample/audio.RATE,
                                      speech_end=begin+(start_sample+len(take))/audio.RATE,
-                                     say=beat["pickup"], evidence=beat["visible"]))
+                                     speed=speed,say=beat["pickup"], evidence=beat["visible"]))
             captions_for_line(
                 captions, pickup[1], begin + start_sample / audio.RATE, len(take) / audio.RATE, speed, caption_style
             )
@@ -398,12 +416,12 @@ def render(
         local = [p for p in d["props"] if p["place"] == shot["place"]]
         before = {p["id"]: states[p["id"]] for p in local}
         for e in shot["events"]:
-            states[e["id"]] = {k: e[k] for k in ("to", "text", "spin", "anchor")}
-        ids = [a["id"] for a in shot["actors"]]
+            states[e["id"]] = {k: e[k] for k in ("to", "text", "spin", "anchor", "absent") if k in e}
+        ids = sorted({a["id"] for a in shot["actors"]} | {p["depicts"] for p in local if p.get("depicts")})
         recipes = {c["action"]: planning.MOTIONS[c["action"]] for a in shot["actors"] for c in a["cues"]}
         key = assets.digest(
             [
-                versions.hexdigest(),
+                stage_version,
                 engine,
                 w,
                 h,
@@ -436,6 +454,7 @@ def render(
             )
         )
     plan = dict(
+        stage_version=stage_version,
         width=w,
         height=h,
         fps=fps,
@@ -497,8 +516,15 @@ def render(
     planning.save(dst / "render-review.json", proof)
     (dst / "movie.partial.mp4").replace(dst / "movie.mp4")
     from .screening import review_page
-    manifest = dict(title=story["title"],fps=fps,frames=offset,lines=review_lines)
+
+    manifest = dict(
+        title=story["title"],
+        fps=fps,
+        frames=offset,
+        lines=review_lines,
+        accompaniment=dict(mood="wonder", effects=effects),
+    )
     planning.save(dst/"screening.json", manifest)
     review_page(dst/"movie.mp4", manifest)
-    print(f"Finished: {dst / 'movie.mp4'} ({offset / fps:.2f}s)", flush=True)
+    print(f"Encoded: {dst / 'movie.mp4'} ({offset / fps:.2f}s)", flush=True)
     return dst / "movie.mp4"

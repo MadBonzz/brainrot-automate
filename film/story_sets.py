@@ -278,7 +278,8 @@ def meadow(block, place, twilight):
                 "4C4E82",
                 "45487A",
             )
-            block(0, 22, z, 140, 1, 1.60, palette[i])
+            band = block(0, 22, z, 140, 1, 1.60, palette[i])
+            band["surface_finish"] = "sky"
         for j in range(-5, 6):
             block(j * 5, 14, 0.52, 7.4, 3.2, 2.35 + abs(j) % 3 * 0.49, "6F7384", "sphere")
     else:

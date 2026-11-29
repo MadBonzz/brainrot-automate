@@ -35,12 +35,20 @@ def make_scene(plan, shot):
     shade.shadow_intensity = 0.20
     shade.show_specular_highlight = False
     shade.background_color = art.rgb(shot.get("sky", "A2D7EC"))[:3]
+    scene.world.color = shade.background_color
     scene.view_settings.exposure = shot.get("exposure", 0.33)
     if shot.get("place"):
         city(plan["places"][shot["place"]])
+    from rig_contacts import protect_hands, clear_walkways, fit_headroom
+    from practical_light import light_targets, illuminate
+
+    lights, proxies = light_targets(shot["objects"])
+    bodies, rigs = {}, {}
     objects = {}
     for part in shot["objects"]:
         name = part["id"]
+        if name in proxies:
+            continue
         if name in objects:
             raise ValueError(f"Duplicate object {name}")
         parent = objects.get(part.get("parent"))
@@ -57,7 +65,9 @@ def make_scene(plan, shot):
                 objects[name + ":" + key] = joint
             obj = rig["root"]
             obj.scale = [part.get("height",look["height"])] * 3
-        elif kind == "group":
+            bodies[name] = (obj, obj.scale.x)
+            rigs[name] = rig
+        elif kind in ("group","light_target"):
             obj = art.empty(name, pos, parent)
             obj.scale = scale
         elif kind == "text":
@@ -65,6 +75,8 @@ def make_scene(plan, shot):
         elif kind == "practical":
             obj, _, _ = practical(dict(id=name, at=pos, kind=part["model"], color=part["color"],
                                        text=part.get("text",""), parts=[], scale=scale[0]))
+            if part.get("solid_performer") or part["model"] in ("mannequin", "stalker", "shadowman"):
+                bodies[name] = (obj,scale[0])
         else:
             obj = art.part(pos, scale, part["color"], parent, kind)
         obj.name = name
@@ -113,6 +125,9 @@ def make_scene(plan, shot):
             camera.keyframe_insert(data_path="location",frame=keytime(sec))
             camera.keyframe_insert(data_path="rotation_euler",frame=keytime(sec))
 
+    clear_walkways(scene, bodies, {frozenset(pair) for pair in shot.get("body_contacts", [])})
+    fit_headroom(scene, shot["objects"], objects, rigs)
+    protect_hands(scene,rigs)
     for held in shot.get("holds",[]):
         obj = objects[held["item"]]
         if obj.parent:
@@ -137,6 +152,7 @@ def make_scene(plan, shot):
                     loc=loc.lerp(endpoint(right),fraction*fraction*(3-2*fraction))
             obj.location=loc
             obj.keyframe_insert(data_path="location",frame=frame)
+    illuminate(scene,lights,objects)
     scene.frame_set(1)
     return scene
 

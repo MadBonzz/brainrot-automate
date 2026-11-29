@@ -4,7 +4,7 @@ import json
 import math
 import re
 from . import planning as p
-from . import assets, blocking, vistas
+from . import assets, blocking, vistas, staging, continuity
 from .props import CATALOG
 from .story_objects import KINDS as STORY_PROPS
 
@@ -49,10 +49,12 @@ PLACE = obj(
 )
 PART = obj(shape=enum("box sphere cylinder cone ring sail"), at=V, size=V, rotation=V, color=p.COLOR)
 PROP_KINDS = (
-    "raincloud bouquet cistern cake clock radio lantern signal mark custom lamp drum mirror hatch board scoreboard skytype door parcel trophy trumpet goose bench stand "
+    "video_display ring_boundary straight_boundary raincloud bouquet cistern cake clock radio lantern signal mark custom lamp drum mirror hatch board scoreboard skytype door parcel trophy trumpet goose bench stand "
     + " ".join([*CATALOG, *STORY_PROPS])
 )
 PROP = obj(id=S, kind=enum(PROP_KINDS), place=S, at=V, scale=N, color=p.COLOR, text=S, parts=arr(PART))
+PROP["properties"]["sockets"] = arr(obj(id=S, at=V, size=V))
+PROP["properties"]["depicts"] = S
 PROP["properties"]["face_model"] = enum("plain creased fixed_grin")
 CUE = obj(action=enum(" ".join(p.MOTIONS)), start=N, end=N)
 ACTOR = obj(
@@ -72,6 +74,7 @@ ACTOR["properties"]["travel"]["properties"]["coverage"] = enum("authored follow"
 ACTOR["properties"]["gaze"] = arr(obj(at=N, focus=S))
 ACTOR["properties"]["lift"] = V
 ACTOR["properties"]["pitch"] = V
+ACTOR["properties"]["mount"] = obj(prop=S, socket=S)
 ACTOR["properties"]["pose"] = enum("live frozen")
 EVENT = obj(id=S, anchor=S, to=V, text=S, spin=N, start=N, end=N)
 CAM = obj(start=N, focus=arr(S), size=N, angle=N, elevation=N, drift=N)
@@ -103,6 +106,11 @@ SHOT["properties"]["atmosphere"] = obj(
     kind=enum("none fog sunpatch eclipse flicker blackout dawn"), start=N, end=N
 )
 SHOT["properties"]["dialogue"] = arr(obj(actor=S, words=S))
+SHOT["properties"]["physical"] = obj(
+    boundaries=arr(obj(boundary=S, side=enum("inside outside front back"), exceptions=arr(S))),
+    actions=arr(obj(kind=enum(continuity.ACTION_KINDS), actor=S, subject=S, target=S, start=N, end=N)),
+)
+SHOT["properties"]["physical"]["properties"]["retire_boundaries"] = arr(S)
 DIRECTION = obj(looks=arr(LOOK), places=arr(PLACE), props=arr(PROP), shots=arr(SHOT))
 
 
@@ -255,7 +263,7 @@ def vector(v, n):
 
 
 def check_direction(d, story, partial=False):
-    d = blocking.expand(d)
+    d = staging.compile_direction(blocking.expand(d))
     cast = unique(d["looks"], "looks")
     places = unique(d["places"], "places")
     props = unique(d["props"], "props")
@@ -274,6 +282,8 @@ def check_direction(d, story, partial=False):
     for x in d["props"]:
         if x["place"] not in places or not 0.05 <= x["scale"] <= 8:
             raise ValueError("Invalid prop location or scale.")
+        if x.get("depicts") and (x["kind"] != "video_display" or x["depicts"] not in cast):
+            raise ValueError("Use depicts only to put a known cast member on a video display.")
         if x.get("face_model", "plain") != "plain" and x["kind"] != "stalker":
             raise ValueError("The creased and fixed-grin faces fit the articulated stalker practical.")
         if x["kind"] == "custom" and not 1 <= len(x["parts"]) <= 40:
@@ -445,8 +455,10 @@ Check the cost to each party and the second use of the joke. Quote or identify t
 beat and propose a filmable repair. Flag disconnected scenes, padding and a surprise rule at the end."""
     for revision in range(3):
         note = p.stage(
-            job, f"story-edit-{revision}", STORY_REVIEW, rubric + "\n" + json.dumps(draft), lambda _: None
+            job, f"story-edit-{revision}-{continuity.signature([b['line'] for b in draft['beats']])}", STORY_REVIEW, rubric + " Read ONLY the words the audience hears. For each change of place, object or goal, identify the spoken bridge. Reject an unexplained leap even if you can invent a plausible explanation yourself. Flag introduced names, tickets, memories or objects that arrive without setup." + "\n" + json.dumps([b["line"] for b in draft["beats"]]), lambda _: None
         )
+        if note["verdict"] == "pass":
+            note = continuity.listen(job,[b["line"] for b in draft["beats"]])
         if note["verdict"] == "pass":
             p.save(job / "story.json", draft)
             return draft
@@ -493,8 +505,8 @@ Ferris wheel; glasshouse has greenhouse arches, seedling beds and a water tower.
 for plot objects. Practical raincloud drops rain below its base (stage near z=3.5); bouquet supports
 CLOSED, OPEN and CLAP; cistern supports EMPTY, HALF and FULL. Use dialogue entries only for verbatim lines spoken by a visible character; leave voice-over unassigned. Set cue.play to accent for a single
 native-speed action, cycle for repeating work, sustain to hold a pose. Camera move hold locks the frame,
-follow tracks the target, arc orbits, punch closes in quickly and reveal opens out. Use brief splash, dust, petals or glint accents at physical contacts and discoveries. Attach each to an onstage focus ID. Reserve them for events a viewer should notice. All timings follow anchors. Use multiple cuts during long beats,
-e.g. wide proof, insert, delayed reaction. A supporting actor should continue a different task while someone speaks.
+follow tracks the target, arc orbits, punch closes in quickly and reveal opens out. Use brief splash, dust, petals or glint accents at physical contacts and discoveries. Attach each to an onstage focus ID. Reserve them for events a viewer should notice. All timings follow anchors. A passenger may mount a prop for the entire shot using mount.prop and mount.socket. Both fields are empty for an independent actor. The stock balloon has a standing socket named basket. For a new carrier supply a sockets entry with local floor center at (x,y,z) and clear interior width, depth and height in size. Keep carrier events in world space and both actor at/to equal to its initial floor mark. Use multiple cuts during long beats,
+e.g. wide proof, insert, delayed reaction. A listening actor has empty cues and holds position. Add a limb performance only when a character deliberately changes something the viewer needs to see. Only explicitly repeated work uses cycle.
 Use the same coordinates across cuts in one place. Set look_at to a visible actor or prop ID, or empty for a neutral gaze. Actors face -Y at 0 degrees. X is screen right. Floor Z=0.
 Use finish textured for patterned street surfaces and architecture. Choose grade natural, moonlight, lamplight, sunset, neon or dream to suit the light source. Choose a specific kit such as market, bedroom, lockup, grove, belfry, skyport or canyon. Stage handheld items at the wrist. Give creatures and large machinery their own low or profile view. An actor can change gaze during the shot with gaze entries (at, focus), rise/fall with lift [startZ,endZ], or lean with pitch [startDegrees,endDegrees]. For a limited-color world, selective_color lists the IDs that retain color. Use an empty list for natural full color, normal human form and live pose for ordinary people, [0,0] for unused lift and pitch, and atmosphere kind none in clear scenes. Choose scoreboard for a ranked list and skytype for floating command text. Atmosphere supports fog, sunpatch, eclipse, flicker, blackout and dawn across start/end fractions.
 When people run, cross a threshold, queue for a turn, rush to help, or back out of danger, show the distance they cover. Give them different departure times. A hand gesture alone cannot get someone to a door. For a staged entrance or exit, set at and to to the same contact mark and specify travel.kind enter or exit, its side and distance. The director keeps the arrival point and finds a lane past the cast. Use as_blocked when the actor is still or has explicit at/to. Use travel.coverage follow when the crossing is the new information. Use authored when another visible clue takes precedence. Time travel in seconds worth of the beat, before a handoff or after the decision. Hold still on purpose when silence or immobility is the rule.
@@ -507,6 +519,7 @@ not plot objects. Camera auto-centers on listed actor/prop IDs, size is horizont
 (2 portrait, 4 two-shot, 8 establishing). angle is degrees from straight ahead; elevation degrees above target;
 drift is modest horizontal orbit in degrees. All starts/ends are beat fractions. Face and camera angles use degrees.
 Give recurring people distinct silhouettes and use actions with purposeful timing. Match looks and witness IDs exactly.
+The physical block is executable. Use empty boundaries/actions only for shots without such claims. A boundary is a persistent rule for EVERY shot in that place while the rule applies. Use ring_boundary (radius 3 times scale, inside/outside) or straight_boundary (local X stripe, back = positive Y). Exceptions names only people explicitly breaking the rule. Stage all ordinary residents including extras on the permitted side. A handoff needs a preceding wrist anchor and one handoff action per recipient, in order. Supply the source owner as actor, item as subject, recipient as target. The compiler creates the receiving wrist event. For a tether, actor travels, subject is the tow anchor and target is the distinct visible environment or destination. For a person on a screen, subject is a video_display prop and target is its depicts cast ID; leave depicts empty for other props. For vanish, target is empty; hold on the same site before and after the object disappears. For inscribe, target is the new literal lettering. For append, target is a single new entry, preserving preceding entries on the same panel. Use a board, signal or the built-in elevator directory and give the initial state in text. Stage both actions when a disappearance causes a new name to appear. Supply an action interval aligned with the spoken claim. Doors include an adjoining partition and swing about a hinge with event text OPEN or CLOSED. Place fixed architecture on the perimeter. Use a mark for a camera target; marks have no renderable surface.
 Story: {json.dumps(story, ensure_ascii=False)}"""
     if prop_id:
         direction_prompt += f"\nInclude a prop with the exact ID {prop_id} in the world."
@@ -516,6 +529,8 @@ Story: {json.dumps(story, ensure_ascii=False)}"""
         return story, p.stage(
             job, "direction", DIRECTION, direction_prompt, lambda d: check_direction(d, story)
         )
+    promised = continuity.claims(job, story)["beats"]
+    direction_prompt += "\nRequired actions from the spoken clauses: "+json.dumps(promised)
     # Keep long stories within a single CLI response budget. Each block resumes independently.
     catalog_schema = obj(looks=arr(LOOK), places=arr(PLACE), props=arr(PROP))
 
@@ -539,9 +554,9 @@ Story: {json.dumps(story, ensure_ascii=False)}"""
         before = {
             item["id"]: dict(to=item["at"], text=item["text"], anchor="", spin=0) for item in catalog["props"]
         }
-        for shot in design["shots"]:
+        for shot in staging.compile_direction(blocking.expand(design))["shots"]:
             for event in shot["events"]:
-                before[event["id"]] = {k: event[k] for k in ("to", "text", "anchor", "spin")}
+                before[event["id"]] = {k: event[k] for k in ("to", "text", "anchor", "spin", "absent") if k in event}
         history = design["shots"][-1:] or []
         unseen = sorted(
             {a["id"] for a in catalog["looks"]} - {a["id"] for sh in design["shots"] for a in sh["actors"]}
@@ -550,12 +565,13 @@ Story: {json.dumps(story, ensure_ascii=False)}"""
         def validate_block(block):
             if len(block["shots"]) != stop - first:
                 raise ValueError(f"Supply exactly {stop - first} setups in this block.")
+            continuity.check_coverage(promised[first:stop],block["shots"])
             trial = dict(catalog, shots=design["shots"] + block["shots"])
             check_direction(
                 trial, dict(story, beats=story["beats"][:stop]), partial=stop < len(story["beats"])
             )
 
-        blocking = f"""Direct ONLY beats {first + 1} through {stop}, one setup per beat. Use at least one
+        block_prompt = f"""Direct ONLY beats {first + 1} through {stop}, one setup per beat. Use at least one
 public scene with four co-present people. Include every cast member during the episode.
 Use a continuous transition for adjacent setups that preserve marks, cutaway for a change of place,
 ellipsis when time or blocking advances between cuts. First setup is a cutaway.
@@ -566,7 +582,7 @@ Prop state before this block: {json.dumps(before)}. Cast yet to appear: {json.du
             job,
             f"blocking-{first + 1:03d}",
             obj(shots=arr(SHOT)),
-            direction_prompt + "\n" + blocking,
+            direction_prompt + "\n" + block_prompt,
             validate_block,
         )
         design["shots"].extend(block["shots"])

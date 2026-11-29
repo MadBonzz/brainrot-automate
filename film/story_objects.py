@@ -87,18 +87,22 @@ def build(kind, b, color):
         box(0.77, 0.43, 3.18, 0.37, 0.35, 0.99, "914F42")
         return 1.57
     if kind == "balloon":
-        box(0, 0, 0.38, 0.96, 0.91, 0.73, "A37B50")
-        for i in range(4):
-            box(0, 0, 0.12 + i * 0.16, 0.99, 0.94, 0.046, "D5AB6C")
-        for x in (-0.42, 0.42):
-            for y in (-0.39, 0.39):
-                box(x, y, 1.07, 0.034, 0.035, 1.01, "5C4E49")
-        box(0, 0, 1.58, 0.43, 0.40, 0.21, "gold", "cylinder")
-        box(0, 0, 2.59, 1.91, 1.77, 2.25, color, "sphere")
+        # The basket contains a full-size performer. Leave a standing bay and headroom.
+        box(0, 0, 0.06, 1.78, 1.48, 0.12, "A37B50")
+        for side in (-1, 1):
+            box(side * 0.84, 0, 0.37, 0.10, 1.48, 0.65, "A37B50")
+            box(0, side * 0.69, 0.37, 1.60, 0.10, 0.65, "B88A57")
+            for layer in (0.16, 0.39, 0.68):
+                box(side * 0.85, 0, layer, 0.12, 1.50, 0.035, "D5AB6C")
+                box(0, side * 0.70, layer, 1.70, 0.12, 0.035, "D5AB6C")
+            for back in (-1, 1):
+                box(side * 0.81, back * 0.66, 1.91, 0.04, 0.04, 2.59, "5C4E49")
+        box(0, 0, 3.28, 0.70, 0.57, 0.24, "gold", "cylinder")
+        box(0,0,4.63,2.83,2.66,2.68,color,"sphere")
         for j in range(8):
             a = pi * j / 4
-            box(0.86 * cos(a), 0.80 * sin(a), 2.57, 0.13, 0.13, 1.27, "D9AD69", "sphere")
-        return 2.00
+            box(1.30 * cos(a), 1.21 * sin(a), 4.61, 0.11, 0.11, 1.46, "D9AD69", "sphere")
+        return 1.75
     if kind == "flywheel":
         for y in (0, 0.40):
             box(0, y, 1.78, 3.30, 3.30, 0.27, "596B82", "ring", (pi / 2, 0, 0))

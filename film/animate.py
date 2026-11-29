@@ -638,6 +638,9 @@ def camera(preset, end):
 def setup():
     s = bpy.context.scene
     s.render.engine='BLENDER_WORKBENCH'
+    s.world = s.world or bpy.data.worlds.new("Set sky")
+    s.world.color = rgb("sky")[:3]
+    s.render.film_transparent = False
     s.render.resolution_x=job['width']
     s.render.resolution_y=job['height']
     s.render.resolution_percentage=100

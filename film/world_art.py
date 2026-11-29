@@ -1,6 +1,6 @@
 """Reusable dressing and practical props for the ensemble stage. All meshes face -Y."""
 
-from math import pi, sin, cos
+from math import pi, sin, cos, tau
 import bpy
 from animate import part, empty, label, rgb
 from props import geometry, CATALOG
@@ -440,6 +440,11 @@ def practical(spec):
 
     if kind in KINDS:
         center = build(kind, b, col)
+        if kind == "elevator" and spec.get("directory", bool(spec["text"])):
+            b((0, 0.50, 1.83), (1.27, 0.13, 1.47), "navy")
+            lettering = label("", (0, 0.422, 1.86), 0.205, "ivory", root)
+            lettering["lettering_width"] = 1.15
+            lettering["lettering_height"] = 1.28
     elif kind in ("raincloud", "bouquet", "cistern", "cake"):
         from festival import weather_prop
 
@@ -491,7 +496,31 @@ def practical(spec):
             b((x, -0.14, 0.99), (0.05, 0.04, 0.80), "gold")
         lettering = label("", (0, -0.15, 0.99), 0.35, "ivory", root)
         center = 0.99
+    elif kind == "ring_boundary":
+        # Thin painted strip of constant width, independent of the old torus cross section.
+        for i in range(96):
+            a = tau * i / 96
+            b((3 * cos(a), 3 * sin(a), 0.015), (0.205, 0.15, 0.026), col, angle=(0, 0, a + tau / 4))
+        center = 0.02
+    elif kind == "straight_boundary":
+        b((0, 0, 0.015), (32, 0.15, 0.026), col)
+        center = 0.02
+    elif kind == "video_display":
+        b((0, 0, 0.78), (1.85, 0.14, 1.52), "charcoal")
+        b((0, -0.079, 0.81), (1.69, 0.018, 1.31), "476B80")
+        b((0.76, -0.087, 0.095), (0.045, 0.023, 0.036), "mint")
+        b((0, 0, 0.07), (0.52, 0.42, 0.12), "navy")
+        center = 0.81
+        root["readable_width"] = 2.05 * spec["scale"]
     elif kind == "door":
+        # Door, jambs and a through-opening form one architectural unit.
+        for side in (-1, 1):
+            b((side * 2.80, 0.18, 2.16), (4.00, 0.30, 4.32), spec.get("wall_color", "82939B"))
+            b((side * 2.80, -0.001, 0.13), (4, 0.08, 0.26), "navy")
+            b((side * 0.84, 0, 1.50), (0.13, 0.36, 3), "cream")
+        b((0, 0.18, 3.65), (1.62, 0.30, 1.34), spec.get("wall_color", "82939B"))
+        b((0, 0, 2.99), (1.79, 0.36, 0.12), "cream")
+        frame_parts = set(root.children)
         b((0, 0, 1.46), (1.55, 0.25, 2.92), col)
         for x in (-0.54, 0.54):
             b((x, -0.145, 1.5), (0.055, 0.04, 2.68), "gold")
@@ -499,11 +528,18 @@ def practical(spec):
         for x in (-0.29, 0, 0.29):
             b((x, -0.18, 1.7), (0.035, 0.04, 0.77), "gold")
         b((0, -0.15, 0.58), (0.93, 0.05, 0.34), "navy")
+        leaf = set(root.children) - frame_parts
+        hinge = empty("Door hinge", (-0.765, 0, 0), root)
+        hinge["door_hinge"] = True
+        for piece in leaf:
+            piece.parent = hinge
+            piece.location.x += .765
         center = 1.6
     elif kind == "parcel":
         b((0, 0, 0.27), (0.74, 0.54, 0.54), col)
         b((0, -0.002, 0.275), (0.13, 0.56, 0.56), "cream")
         lettering = label("", (0.02, -0.289, 0.3), 0.27, "navy", root)
+        lettering["lettering_width"] = .66
         center = 0.28
     elif kind == "trophy":
         b((0, 0, 0.10), (0.64, 0.45, 0.20), "navy")

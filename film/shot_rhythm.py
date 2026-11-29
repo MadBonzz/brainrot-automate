@@ -13,7 +13,7 @@ def performance_sample(elapsed, window, recipe, mode="accent"):
     if elapsed <= 0 or elapsed >= window:
         return 0.0, 0.0
     frames = recipe["frames"]
-    if mode == "cycle" or recipe.get("loop") and mode == "accent":
+    if mode == "cycle":
         # Fit complete cycles, with each cycle near its authored running time.
         cycles = max(1, round(window * 24 / frames))
         phase = elapsed * cycles / window % 1

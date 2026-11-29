@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from film import assets, audio, planning, storage, ensemble, ensemble_movie
+from film import assets, audio, planning, storage, continuity, ensemble, ensemble_movie, stage_repair
 from film.prop_timing import prop_end, next_state
 from film.performances import motion_end
 
@@ -167,6 +167,7 @@ def args():
     p.add_argument('--seconds', type=int, default=45, help='Approximate writing target, 12–180 seconds.')
     p.add_argument('--quality', choices=['preview', 'review', 'final'], default='final')
     group = p.add_mutually_exclusive_group()
+    p.add_argument('--verify', action='store_true', help='Require spoken-story and decoded-picture review also for a preview or saved demo.')
     p.add_argument('--screenplay', type=Path, help='Cut a saved ensemble film to this spoken script and its staged takes.')
     group.add_argument('--demo', action='store_true', help='Render the included saved example without any model calls.')
     group.add_argument('--resume', type=Path, help='Reuse a prior job and valid completed stages.')
@@ -230,7 +231,7 @@ def main():
                     shutil.copyfile(source/(name+'.json'), job/(name+'.json'))
             legacy = ('loophole' not in json.loads((job/'story.json').read_text(encoding='utf8'))
                       if source else False)
-            planning.save(job/'request.json', dict(idea=a.idea, seconds=a.seconds, format=1 if legacy else 2))
+            planning.save(job/'request.json', dict(idea=a.idea, seconds=a.seconds, demo=a.demo, generated=source is None, format=1 if legacy else 2))
         request = json.loads((job/'request.json').read_text(encoding='utf8'))
         names = dict(request.get('characters', {}))
         names.update({role:getattr(a, role) for role in ('lead', 'witness') if getattr(a, role)})
@@ -246,6 +247,15 @@ def main():
             script = source/'screenplay.json'
         if script is None and a.resume and (job/'screenplay'/'screenplay.json').is_file():
             script = job/'screenplay'/'screenplay.json'
+
+        def finish_ensemble(movie):
+            if a.verify or (a.quality == "final" and not request.get("demo", a.demo)):
+                from film.visual_review import require_release
+
+                movie = require_release(movie, ffmpeg, asset_root)
+                stage_message(f"Reviewed movie: {movie}")
+            else:
+                stage_message(f'Review copy: {movie}')
         references = []
         if script is not None:
             script = script.resolve()
@@ -256,9 +266,9 @@ def main():
             script = save_plan(script, job/'screenplay')
             saved = json.loads(script.read_text(encoding='utf8'))
             references = [s for line in saved['lines'] for s in line['shots'] if 'beat' in s]
-            if a.resume and not (a.storyboard or a.prepare_only) and available_footage(job/a.quality,references):
+            if a.resume and not (a.storyboard or a.prepare_only) and available_footage(job/a.quality,references,ensemble_movie.renderer_version()):
                 movie = edit_screenplay(script, job/a.quality, job/a.quality/'screened', asset_root, ffmpeg, blender)
-                stage_message(f'Picture and dialogue ready for review at {movie}')
+                finish_ensemble(movie)
                 return
         stage_message('Preparing story and shot direction…')
         if request.get('format',1)==2:
@@ -271,10 +281,51 @@ def main():
                 planning.save(job/'direction.json',design)
             print(story['title'],flush=True)
             prepare_assets_only = a.prepare_only or (script is not None and not references and not a.storyboard)
-            ensemble_movie.render(job,story,design,a.quality,blender,ffmpeg,asset_root,directory,names,a.storyboard,prepare_assets_only)
+            movie = stage_repair.render(job,story,design,a.quality,blender,ffmpeg,asset_root,directory,names,a.storyboard,prepare_assets_only,generated=bool(request.get("generated") and not script))
             if script is not None and not (a.storyboard or a.prepare_only):
                 movie = edit_screenplay(script, job/a.quality, job/a.quality/'screened', asset_root, ffmpeg, blender)
-                stage_message(f'Picture and dialogue ready for review at {movie}')
+            if not (a.storyboard or a.prepare_only):
+                from film.visual_review import RevisionNeeded
+
+                for attempt in range(3):
+                    try:
+                        finish_ensemble(movie)
+                        break
+                    except RevisionNeeded as error:
+                        if attempt == 2 or script or not request.get("generated"):
+                            raise
+                        review = movie.parent / "model-visual-review.json"
+                        feedback = str(error)
+                        if review.is_file():
+                            notes = json.loads(review.read_text(encoding="utf8"))
+                            feedback += json.dumps(notes.get("priority_fixes", []))
+                        premise = (
+                            str(request["idea"] or story["title"])
+                            + "\nRevise this episode. Keep the premise, "
+                            "characters and plot. Repair the following viewer findings.\n"
+                            + feedback
+                            + "\nPrevious episode: "
+                            + json.dumps(story, ensure_ascii=False)
+                        )
+                        revision = job / (
+                            "revision-" + str(attempt + 1) + "-" + continuity.signature(premise)
+                        )
+                        revision.mkdir(exist_ok=True)
+                        story, design = ensemble.plan(
+                            revision, premise, request["seconds"], names, prop_id, model
+                        )
+                        movie = stage_repair.render(
+                            revision,
+                            story,
+                            design,
+                            a.quality,
+                            blender,
+                            ffmpeg,
+                            asset_root,
+                            directory,
+                            names,
+                            generated=True,
+                        )
             return
         if a.storyboard or a.prepare_only:raise ValueError('Preparing a timeline or storyboard takes an ensemble plan.')
         prop_path = asset_root/'props/named'/(assets.character_id(prop_id)+'.json') if prop_id else None
