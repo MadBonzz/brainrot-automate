@@ -267,3 +267,39 @@ class ReferencePerformanceTests(unittest.TestCase):
         result = compile_take(take, dict(assets={}, props=[]), "room", 4)
         self.assertEqual(result["cameras"][1]["at"], 2)
         self.assertEqual(result["cameras"][1]["keys"][0][0], 0)
+
+    def test_a_narration_revision_keeps_the_original_when_the_fresh_reading_worsens(
+        self,
+    ):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from tools import reference_dialogue as dialogue
+
+        story = dict(beats=[dict(line="I waited because the light was red.")])
+        outline = dict(beats=[dict(event="A child waits at a crossing.")])
+        failed = dict(
+            continuity="minor_gaps",
+            findings=[
+                dict(
+                    line=1,
+                    kind="missing_link",
+                    explanation="The light has no consequence.",
+                )
+            ],
+        )
+        worse = dict(continuity="broken", findings=failed["findings"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            dialogue, "inspect", side_effect=[failed, worse]
+        ), patch.object(
+            dialogue,
+            "model_reading",
+            return_value=dict(edits=[dict(line=1, narration="I just waited.")]),
+        ):
+            selected = dialogue.improve_unfilmed(
+                Path(tmp), story, outline, lambda candidate: None
+            )
+        self.assertEqual(selected, story)
+        self.assertEqual(
+            story["beats"][0]["line"], "I waited because the light was red."
+        )

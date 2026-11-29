@@ -225,7 +225,15 @@ def compile_take(data, timeline, place, seconds):
 
 
 def reshoot(
-    job, candidate, result, assets, index=None, manifest=None, previous_take=None
+    job,
+    candidate,
+    result,
+    assets,
+    index=None,
+    manifest=None,
+    previous_take=None,
+    plan_only=False,
+    draft_dir=None,
 ):
     timeline = read(candidate.parent / "timeline.json")
     manifest = manifest or read(candidate.parent / "screening.json")
@@ -273,6 +281,9 @@ def reshoot(
             raise ValueError("The prior take must cover the same interval.")
         folder = folder / ("revision-" + previous_take["pickup_sha256"][:12])
         folder.mkdir(exist_ok=True)
+    if draft_dir is not None:
+        folder = draft_dir
+        folder.mkdir(exist_ok=True, parents=True)
     diagnosis = old["reason"]
     shots = sorted(
         (
@@ -352,6 +363,8 @@ def reshoot(
                 validator=lambda x: compile_take(x, timeline, place, duration),
             )
             p.save(plan_path, compile_take(draft, timeline, place, duration))
+        if plan_only:
+            return plan_path
         if ensemble_review.correct_clip(
             clip,
             "ffprobe",

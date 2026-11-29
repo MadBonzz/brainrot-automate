@@ -106,6 +106,9 @@ def materialize(batch, r):
 
     if not (batch / "world.json").exists():
         w = call(prompt, WORLD, batch, validator=check)
+        from tools.reference_dialogue import improve_unfilmed
+
+        w = improve_unfilmed(batch, w, outline, check)
         save(batch / "world.json", w)
     w = raw(batch / "world.json")
     story, direction = build(w)
