@@ -124,6 +124,17 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(performance_sample(3, 5, dict(loop=True, frames=24), "accent")[1], 0)
         self.assertGreater(performance_sample(3, 5, dict(loop=True, frames=24), "cycle")[1], 0)
 
+    def test_incoming_call_shows_an_empty_screen_until_the_person_appears(self):
+        d = design()
+        s = d["shots"][0]
+        call = deepcopy(s)
+        call["physical"]["actions"] = [cue("display", "tv", "receiver", 0.2, 0.8)]
+        d["shots"] = [s, call, deepcopy(s)]
+        states = [sh["screen_power"]["tv"] for sh in staging.compile_direction(d)["shots"]]
+        self.assertIsNone(states[0])
+        self.assertAlmostEqual(states[1]["start"], 0.29)
+        self.assertEqual(states[2]["start"], 0)
+
     def test_spoken_anchor_moves_geometry_and_receipt_together(self):
         from film.ensemble_movie import synchronized
 

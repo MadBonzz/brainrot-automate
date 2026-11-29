@@ -292,15 +292,13 @@ def place_props(spec, props, rigs, frames, assets):
         if p["kind"] == "elevator":
             p = dict(p,directory=bool(p["text"]) or any(e["id"]==name and e["text"] for e in spec["shot"]["events"]) or bool(old["text"]))
         root, letters, center = practical(p)
-        if p["kind"] == "parcel":
-            # Contrasting outline on the small item's grip edges, visible against clothing.
-            for side in (-1, 1):
-                art.part((side * 0.35, -0.274, 0.27), (0.025, 0.014, 0.5), "navy", root)
         if p.get("depicts"):
             image_rig = art.actor(assets[p["depicts"]]["path"], 0, 0, "calm")
             for side in (-1, 1):
                 image_rig[f"eye{side}"]["display_eye"] = True
             portrait = image_rig["root"]
+            for piece in portrait.children_recursive:
+                piece["display_image"] = True
             portrait.parent = root
             portrait.scale = (0.78, 0.035, 0.78)
             portrait.location = (0, -0.13, -0.55)
@@ -363,6 +361,11 @@ def place_props(spec, props, rigs, frames, assets):
         last_angle = None
         visibility = {}
         last_hidden = None
+        last_screen = None
+        power = spec["shot"].get("screen_power", {}).get(name, {"start": 0})
+        on = 1 + round(power["start"] * (frames - 1)) if power else frames + 1
+        if 1 <= on <= frames:
+            keyed.add(on)
         for f in sorted(keyed):
             t = (f - 1) / max(1, frames - 1)
             scene.frame_set(f)
@@ -390,12 +393,14 @@ def place_props(spec, props, rigs, frames, assets):
             root.keyframe_insert(data_path="rotation_euler", index=2, frame=f)
             active = source if fraction < 0.5 else dest
             invisible = (hidden if fraction < .5 else hidden2) or active.get("absent",False)
-            if f == 1 or invisible != last_hidden:
+            screen_on = f >= on
+            if f == 1 or invisible != last_hidden or screen_on != last_screen:
                 visibility[f] = invisible
                 for o in root.children_recursive:
-                    o.hide_render = invisible or bool(o.get("screen_crop"))
+                    o.hide_render = invisible or bool(o.get("screen_crop")) or bool(o.get("display_image") and not screen_on)
                     o.keyframe_insert(data_path="hide_render", frame=f)
             last_hidden = invisible
+            last_screen = screen_on
         if letters:
             # Font body cannot be animated. Switch the visibility of coincident text objects on the change frame.
             for i, (f, body) in enumerate(states):

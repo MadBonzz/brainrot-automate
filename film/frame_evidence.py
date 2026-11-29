@@ -44,6 +44,12 @@ def check(scene, shot, targets, rigs, visible):
             point = p.translation + Vector((0, 0, height))
             if kind == "display":
                 eyes = [o for o in pieces if o.get("display_eye")]
+                power = shot.get("screen_power", {}).get(action["subject"], {"start": 0})
+                if power is None or frame < 1 + round(power["start"] * (scene.frame_end - 1)):
+                    if eyes or not readable(scene, cam, graph, prop, point, visible):
+                        raise ValueError("The inactive display must be visible and empty before the call.")
+                    receipts.append((kind, frame, "screen blank"))
+                    continue
                 if len(eyes) != 2:
                     raise ValueError("Display has no identifiable face.")
                 pixels = []

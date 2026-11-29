@@ -166,6 +166,7 @@ def synchronized(shot, line, marks, speed, length):
         *result.get("contacts", []),
     ]
     timed.extend(result.get("physical", {}).get("actions", []))
+    timed.extend(v for v in result.get("screen_power",{}).values() if v)
     if "atmosphere" in result:
         timed.append(result["atmosphere"])
     timed.extend(c for a in result["actors"] for c in a["cues"])

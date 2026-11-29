@@ -267,6 +267,13 @@ def compile_direction(direction):
     before = {p["id"]: dict(to=p["at"], anchor="", spin=0, text=p["text"]) for p in direction["props"]}
     shots = []
     active = {}
+    called = {
+        a["subject"]
+        for sh in direction["shots"]
+        for a in sh.get("physical", {}).get("actions", [])
+        if a["kind"] == "display"
+    }
+    connected = set()
     for shot in direction["shots"]:
         if "physical" in shot:
             zone = active.setdefault(shot["place"], {})
@@ -277,6 +284,18 @@ def compile_direction(direction):
             zone.update({k: dict(r, exceptions=[]) for k, r in current.items()})
             shot = dict(shot, physical=dict(shot["physical"], boundaries=list((zone | current).values())))
         staged = compile_shot(shot, heights, props, before)
+        power = {
+            p: (dict(start=0) if p in connected else None)
+            for p in called
+            if p in props and props[p]["place"] == shot["place"]
+        }
+        for action in staged.get("physical", {}).get("actions", []):
+            name = action["subject"]
+            if action["kind"] == "display" and name not in connected:
+                power[name] = dict(start=action["start"] + 0.15 * (action["end"] - action["start"]))
+                connected.add(name)
+        if power:
+            staged = dict(staged, screen_power=power)
         shots.append(staged)
         for event in staged["events"]:
             before[event["id"]] = event

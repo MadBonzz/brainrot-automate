@@ -538,7 +538,10 @@ def practical(spec):
     elif kind == "parcel":
         b((0, 0, 0.27), (0.74, 0.54, 0.54), col)
         b((0, -0.002, 0.275), (0.13, 0.56, 0.56), "cream")
-        lettering = label("", (0.02, -0.289, 0.3), 0.27, "navy", root)
+        for z in (0.065, 0.475):
+            b((0, 0, z), (0.747, 0.55, 0.065), "navy")
+        b((0, -0.281, 0.275), (0.68, 0.018, 0.226), "ivory")
+        lettering = label("", (0, -0.294, 0.275), 0.22, "navy", root)
         lettering["lettering_width"] = .66
         center = 0.28
     elif kind == "trophy":
