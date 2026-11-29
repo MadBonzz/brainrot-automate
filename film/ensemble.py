@@ -55,6 +55,9 @@ PROP_KINDS = (
     + " ".join([*CATALOG, *STORY_PROPS])
 )
 PROP = obj(id=S, kind=enum(PROP_KINDS), place=S, at=V, scale=N, color=p.COLOR, text=S, parts=arr(PART))
+SURFACE_PATTERN = obj(part=p.I, motif=enum("eyes studs spots"), count=p.I, base=p.COLOR, detail=p.COLOR)
+SURFACE_PATTERN["properties"]["gaze"] = enum("fixed roaming")
+PROP["properties"]["surface_patterns"] = arr(SURFACE_PATTERN)
 PROP["properties"]["sockets"] = arr(obj(id=S, at=V, size=V))
 PROP["properties"]["depicts"] = S
 PROP["properties"]["face_model"] = enum("plain creased fixed_grin")
@@ -296,6 +299,10 @@ def check_direction(d, story, partial=False):
             raise ValueError("A new prop or landmark needs 1–40 local primitive parts.")
         if x["kind"] != "custom" and x["parts"]:
             raise ValueError("Only custom props take primitive parts.")
+        if x.get("surface_patterns"):
+            from film.surface_patterns import validate
+            for pattern in x["surface_patterns"]:
+                validate(x, pattern)
         for piece in x["parts"]:
             vector(piece["at"], 3)
             vector(piece["size"], 3)

@@ -108,7 +108,19 @@ def materialize(batch, r):
         w = call(prompt, WORLD, batch, validator=check)
         save(batch / "world.json", w)
     w = raw(batch / "world.json")
-    return (*build(w), w["beats"])
+    story, direction = build(w)
+    from tools.reference_surfaces import design as design_surfaces
+
+    surfaces = design_surfaces(batch, direction["props"], w["beats"])
+    direction["props"] = [
+        (
+            dict(prop, surface_patterns=surfaces[prop["id"]])
+            if prop["id"] in surfaces
+            else prop
+        )
+        for prop in direction["props"]
+    ]
+    return story, direction, w["beats"]
 
 
 ACT = O(
@@ -259,7 +271,7 @@ def renderable(b, design, x):
     return shot, display
 
 
-def shoot_one(b, index, world, s, d, original):
+def shoot_one(b, index, world, s, d, original, pictures=()):
     work = b / "performance"
     work.mkdir(exist_ok=True)
     path = work / f"{index+1:03}.json"
@@ -337,7 +349,7 @@ def shoot_one(b, index, world, s, d, original):
         return dict(shot=shot, display=display)
 
     if not path.exists():
-        x = call(instr, sch, work, validator=build)
+        x = call(instr, sch, work, images=pictures, validator=build)
         save(path, build(x))
 
 
@@ -420,7 +432,7 @@ def plan_supports(b):
     return bindings
 
 
-def direct_reference(job, row):
+def direct_reference(job, row, reference=None, clock=None):
     outline = raw(job / "source/source.json")
     provenance = continuity.signature(outline)
     stamp = job / "reference-input.json"
@@ -447,11 +459,29 @@ def direct_reference(job, row):
     if (job / "direction.json").exists():
         E.check_direction(raw(job / "direction.json"), s)
         return
-    for i, beat in enumerate(beats):
-        # Reuse an earlier setup's end marks while planning this one. Each beat has
-        # its own receipt, so an interrupted job resumes without regenerating the film.
-        comparison_beat = outline["beats"][
-            min(len(outline["beats"]) - 1, i * len(outline["beats"]) // len(beats))
-        ]
-        shoot_one(job, i, world, s, d, comparison_beat)
+    from tools.reference_alignment import align, shot_reference
+    from tools.reference_motion import read_performance
+
+    movement = read_performance(
+        job / "source/source.json", reference, clock or {"mode": "full"}
+    )
+    mapped = align(job, outline, beats, movement)
+    folder = None
+    if movement:
+        for receipt in (job / "source").glob("moving-*/observations.json"):
+            if raw(receipt).get("source_sha256") == movement["source_sha256"]:
+                folder = receipt.parent
+                break
+    for i, entry in enumerate(mapped):
+        ids = entry["events"]
+        pictures = [folder / f"event-{n:02}.jpg" for n in ids] if folder else []
+        shoot_one(
+            job,
+            i,
+            world,
+            s,
+            d,
+            shot_reference(outline, ids, movement),
+            [f for f in pictures if f.exists()],
+        )
     finalize(job, row)

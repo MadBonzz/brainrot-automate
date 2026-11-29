@@ -189,3 +189,81 @@ class ReferencePerformanceTests(unittest.TestCase):
         self.assertEqual(
             revise(Path("."), film, screening, None, None, None), (film, screening)
         )
+
+    def test_retelling_can_revisit_an_earlier_source_event_or_add_an_unmapped_detail(
+        self,
+    ):
+        from tools.reference_alignment import check_map, shot_reference
+
+        mapping = dict(
+            mapping=[
+                dict(line=1, events=[2]),
+                dict(line=2, events=[]),
+                dict(line=3, events=[1]),
+            ]
+        )
+        check_map(mapping, 3, 2)
+        self.assertEqual(
+            shot_reference(dict(beats=[{"at": 4}, {"at": 9}]), [2], None),
+            [{"at": 9, "motion": None}],
+        )
+        with self.assertRaisesRegex(ValueError, "existing source"):
+            check_map(dict(mapping=[dict(line=1, events=[4])]), 1, 2)
+
+    def test_surface_instances_and_closeup_centre_follow_rotated_support(self):
+        from film.surface_patterns import geometry, focal_point
+
+        prop = dict(
+            parts=[
+                dict(at=[1, 2, 4], rotation=[0, 0, 90], size=[2, 1, 2], shape="sphere")
+            ]
+        )
+        pattern = dict(part=1, count=80, motif="eyes", base="cream", detail="ink")
+        pieces = list(geometry(prop, pattern))
+        self.assertEqual(len(pieces), 160)
+        self.assertEqual(len({tuple(c["at"]) for c in pieces}), 160)
+        self.assertAlmostEqual(focal_point(prop, pattern)[0], 1.5)
+        self.assertTrue(all(c["at"][0] > 1 for c in pieces))
+        self.assertTrue(all(2.99 < q["at"][2] < 5.01 for q in pieces))
+        with self.assertRaisesRegex(ValueError, "existing one-based"):
+            list(geometry(prop, dict(pattern, part=2)))
+
+    def test_gaze_changes_only_when_authored_and_stays_inside_the_eye(self):
+        from film.surface_patterns import geometry, pupil_position
+
+        prop = dict(
+            parts=[
+                dict(at=[0, 0, 1], rotation=[0, 0, 0], size=[1, 1, 1], shape="sphere")
+            ]
+        )
+        pattern = dict(part=1, count=4, motif="eyes", base="cream", detail="ink")
+        self.assertFalse(any(x.get("gaze") for x in geometry(prop, pattern)))
+        eye = next(
+            x for x in geometry(prop, dict(pattern, gaze="roaming")) if x.get("gaze")
+        )
+        self.assertNotEqual(pupil_position(eye, 0), pupil_position(eye, 1.5))
+        from math import dist
+
+        self.assertLess(
+            dist(eye["at"], pupil_position(eye, 1.5)), eye["gaze"]["radius"] * 0.5
+        )
+
+    def test_off_air_camera_can_track_subject_before_its_cut(self):
+        from tools.reference_pickup import compile_take
+
+        key = dict(time=0, position=[1, -4, 2], aim=[0, 0, 1])
+        last = dict(key, time=4)
+        take = dict(
+            objects=[],
+            tracks=[],
+            holds=[],
+            sky="AABBCC",
+            exposure=0.3,
+            cameras=[
+                dict(at=0, lens=32, keys=[key]),
+                dict(at=2, lens=105, keys=[key, last]),
+            ],
+        )
+        result = compile_take(take, dict(assets={}, props=[]), "room", 4)
+        self.assertEqual(result["cameras"][1]["at"], 2)
+        self.assertEqual(result["cameras"][1]["keys"][0][0], 0)

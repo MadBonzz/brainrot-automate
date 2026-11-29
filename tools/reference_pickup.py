@@ -53,6 +53,7 @@ SCENE = O(
 
 def compile_take(data, timeline, place, seconds):
     objects = []
+    pattern_tracks = []
     ids = set()
     cast = timeline["assets"]
     design = {v["id"]: v for v in timeline["props"]}
@@ -112,7 +113,12 @@ def compile_take(data, timeline, place, seconds):
                 # Preserve the designed local geometry when filming a pickup.
                 obj["kind"] = "group"
                 objects.append(obj)
-                for j, c in enumerate(original["parts"]):
+                from film.surface_patterns import geometry, pupil_position
+
+                parts = list(original["parts"])
+                for pattern in original.get("surface_patterns", []):
+                    parts.extend(geometry(original, pattern))
+                for j, c in enumerate(parts):
                     # Keep native material names. Parent scale handles the chosen prop scale.
                     objects.append(
                         dict(
@@ -125,6 +131,21 @@ def compile_take(data, timeline, place, seconds):
                             color=c["color"],
                         )
                     )
+                    if c.get("gaze"):
+                        fps = timeline.get("fps", 30)
+                        last = max(0, round(seconds * fps) - 1)
+                        keys = [
+                            [frame / fps, pupil_position(c, frame / fps)]
+                            for frame in sorted({0, last, *range(0, last + 1, 4)})
+                        ]
+                        pattern_tracks.append(
+                            dict(
+                                target=f"{name}-part-{j}",
+                                property="pos",
+                                step=False,
+                                keys=keys,
+                            )
+                        )
                 ids.add(name)
                 continue
             obj.update(
@@ -139,7 +160,7 @@ def compile_take(data, timeline, place, seconds):
             obj["rotation"] = [obj["rotation"][0] + 90, *obj["rotation"][1:]]
         objects.append(obj)
         ids.add(name)
-    tracks = []
+    tracks = list(pattern_tracks)
     for tr in data["tracks"]:
         if tr["target"] not in ids:
             raise ValueError("Tracks must target staged objects or named actor joints.")
@@ -155,12 +176,11 @@ def compile_take(data, timeline, place, seconds):
     cameras = []
     for cam in data["cameras"]:
         sequence(cam["keys"])
-        if (
-            abs(cam["at"] - cam["keys"][0]["time"]) > 0.002
-            or not 12 <= cam["lens"] <= 90
-        ):
+        # A photographer can track an action before that camera goes live. Blender
+        # interpolates between off-air keys and holds the first or last pose outside them.
+        if not 0 <= cam["at"] < seconds or not 5 <= cam["lens"] <= 300:
             raise ValueError(
-                "Each camera must have a key at its cut and a physical lens."
+                "Camera cuts must occur during the take with a lens between 5 and 300 mm."
             )
         cameras.append(
             dict(
@@ -269,10 +289,16 @@ def reshoot(
     nearest = min(
         enumerate(source["beats"], 1), key=lambda pair: abs(pair[1]["at"] - target_time)
     )
-    reference_tiles = sorted(
-        (job / "source").glob(f"moving-*/event-{nearest[0]:02}.jpg")
-    )
-    if reference_tiles:
+    mapped = job / "source-event-map.json"
+    selected_events = [nearest[0]]
+    if mapped.is_file():
+        entries = read(mapped)["mapping"]
+        if len(entries) == len(lines) and entries[index]["line"] == index + 1:
+            selected_events = entries[index]["events"]
+    for source_id in selected_events:
+        reference_tiles = sorted(
+            (job / "source").glob(f"moving-*/event-{source_id:02}.jpg")
+        )
         shots.extend(reference_tiles[-1:])
     if previous_take:
         previous_frames = Path(previous_take["clip"]).parent / "frames.jpg"
@@ -285,7 +311,7 @@ def reshoot(
         following=lines[min(len(lines) - 1, index + 1)]["say"],
         finding=diagnosis,
         prior_pickup_finding=previous_take["reason"] if previous_take else None,
-        original_event=nearest[1],
+        original_events=[source["beats"][n - 1] for n in selected_events],
         props=[p0 for p0 in timeline["props"] if p0["place"] == place],
         cast=timeline["looks"],
         place=timeline["places"][place],
@@ -304,7 +330,7 @@ def reshoot(
         "All ids unique. For roots and actor joints use tracks target <object-id> or <object-id>:head, spine, arm1, arm-1, elbow1, elbow-1, wrist1, wrist-1, leg1, leg-1, knee1, knee-1. "
         "Keys are absolute values, time in SECONDS from shot start, rotations degrees, vectors have exactly 3 numbers. Use at least three poses when physical action is promised. "
         "For handovers supply holds with successive anchors on body joints; use adjacent hold keys for contact and separate both parties. "
-        "Cameras explicitly aim at world coordinates with lenses in mm; each first camera key must occur at its cut time. A close insert should prove the mechanism and readable state. "
+        "Cameras explicitly aim at world coordinates with lenses in millimetres; include a reliable pose at the cut or key the camera before it goes live. A close insert should prove the mechanism and readable state. "
         "For stationary architecture give a floor or wall to support it. All colors use six-digit hex without #. "
         "The movie is portrait. The line spans "
         + str(round(duration, 3))

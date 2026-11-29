@@ -302,7 +302,7 @@ def place_props(spec, props, rigs, frames, assets):
         old = spec["before"][name]
         if p["kind"] == "elevator":
             p = dict(p,directory=bool(p["text"]) or any(e["id"]==name and e["text"] for e in spec["shot"]["events"]) or bool(old["text"]))
-        root, letters, center = practical(p)
+        root, letters, center = practical(dict(p,clock=spec.get("stage_clock",spec["clock"])))
         if p.get("depicts"):
             image_rig = art.actor(assets[p["depicts"]]["path"], 0, 0, "calm")
             for side in (-1, 1):
@@ -528,7 +528,11 @@ def camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch):
             locs.append(head if close_face else chest.lerp(head, 0.45))
         else:
             root, height = targets[name]
-            locs.append(root.evaluated_get(graph).matrix_world.translation + Vector((0, 0, height)))
+            world = root.evaluated_get(graph).matrix_world
+            if len(focus) == 1 and camera["size"] <= 2.4 and root.get("closeup_interest") is not None:
+                locs.append(world @ Vector(root["closeup_interest"]))
+            else:
+                locs.append(world.translation + Vector((0, 0, height)))
     grasp = camera.get("detail", {}).get("wrists", [])
     if grasp:
         locs = [locs[0]]
@@ -655,7 +659,11 @@ def camera_clearance(scene, camera, f, end, targets, rigs, looks):
                         (eye.evaluated_get(graph).matrix_world.translation.copy(), eye) for eye in landmarks
                     )
                 else:
-                    middle = obj.evaluated_get(graph).matrix_world.translation + Vector((0, 0, height))
+                    world = obj.evaluated_get(graph).matrix_world
+                    if len(camera["focus"]) == 1 and camera["size"] <= 2.4 and obj.get("closeup_interest") is not None:
+                        middle = world @ Vector(obj["closeup_interest"])
+                    else:
+                        middle = world.translation + Vector((0, 0, height))
                     evidence.extend(
                         (middle + Vector((0, 0, h)), obj.parent if obj.get("camera_interest") else obj)
                         for h in (-0.045, 0.045)

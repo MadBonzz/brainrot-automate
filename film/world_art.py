@@ -671,6 +671,18 @@ def practical(spec):
                 tuple(a * pi / 180 for a in piece["rotation"]),
             )
             heights.append(piece["at"][2] + piece["size"][2] / 2)
+        from film.surface_patterns import geometry as surface_features, focal_point, pupil_position
+        for pattern in spec.get("surface_patterns", []):
+            for piece in surface_features(spec, pattern):
+                mark = b(piece["at"], piece["size"], piece["color"], piece["shape"],
+                         tuple(a*pi/180 for a in piece["rotation"]))
+                if piece.get("gaze"):
+                    scene = bpy.context.scene
+                    for frame in sorted({1, scene.frame_end, *range(1, scene.frame_end+1, 4)}):
+                        mark.location = pupil_position(piece, spec.get("clock", 0)+(frame-1)/scene.render.fps)
+                        mark.keyframe_insert(data_path="location", frame=frame)
+            if "closeup_interest" not in root:
+                root["closeup_interest"] = focal_point(spec, pattern)
         center = max(heights) / 2
     elif kind in CATALOG:
         g = geometry(dict(kind=kind))

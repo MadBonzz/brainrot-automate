@@ -192,7 +192,8 @@ def compare_reference(row, sources, output, quality, pickup_rounds=2):
     import shutil
 
     shutil.copytree(outline.parent, job / "source", dirs_exist_ok=True)
-    direct_reference(job, row)
+    ref, clock = motion_evidence(sources, row["id"])
+    direct_reference(job, row, ref, clock)
     story = json.loads((job / "story.json").read_text(encoding="utf8"))
     planning.save(
         job / "request.json",
@@ -226,7 +227,6 @@ def compare_reference(row, sources, output, quality, pickup_rounds=2):
             cut = recover(job, quality, assets)
         else:
             process.check_returncode()
-    ref, clock = motion_evidence(sources, row["id"])
     verdict = compare(cut, job / "source/source.json", ref, assets=assets, clock=clock)
     if verdict["verdict"] == "needs_revision" and pickup_rounds:
         from tools.reference_pickup import revise

@@ -313,6 +313,7 @@ def renderer_version():
         HERE / "story_objects.py",
         HERE / "story_sets.py",
         HERE / "surface_art.py",
+        HERE / "surface_patterns.py",
         HERE / "atmosphere.py",
         HERE / "animate.py",
         *sorted((HERE / "props").glob("*.py")),
