@@ -177,7 +177,7 @@ def trial(row, sources, output, quality):
     )
 
 
-def compare_reference(row, sources, output, quality):
+def compare_reference(row, sources, output, quality, pickup_rounds=2):
     from tools.compare_screening import compare, motion_evidence
     from tools.reference_inputs import reference_outline
     from tools.reference_performance import direct_reference
@@ -217,11 +217,22 @@ def compare_reference(row, sources, output, quality):
     cut = job / quality / "movie.mp4"
     process = subprocess.run(args, check=False)
     if process.returncode:
-        cut = cut.with_name("review-candidate.mp4")
-        if not cut.is_file():
+        rejected = cut.with_name("review-candidate.mp4")
+        if rejected.is_file():
+            cut = rejected
+        elif (cut.parent / "timeline.json").is_file():
+            from tools.reference_recovery import recover
+
+            cut = recover(job, quality, assets)
+        else:
             process.check_returncode()
     ref, clock = motion_evidence(sources, row["id"])
     verdict = compare(cut, job / "source/source.json", ref, assets=assets, clock=clock)
+    if verdict["verdict"] == "needs_revision" and pickup_rounds:
+        from tools.reference_pickup import revise
+
+        planning.save(job / "initial-comparison.json", verdict)
+        cut, verdict = revise(job, cut, verdict, assets, ref, clock, pickup_rounds)
     result = {
         **verdict,
         "status": verdict["verdict"] if not process.returncode else "needs_revision",
@@ -256,7 +267,15 @@ def main():
         action="store_true",
         help="Use the original six-second source analysis and release-screening path. Requires full movies.",
     )
+    parser.add_argument(
+        "--pickup-rounds",
+        type=int,
+        default=2,
+        help="Maximum filmed attempts at the most consequential failed narration interval in each compact trial.",
+    )
     args = parser.parse_args()
+    if not 0 <= args.pickup_rounds <= 5:
+        parser.error("--pickup-rounds must be between 0 and 5")
     if not 1 <= args.jobs <= 32:
         parser.error("--jobs must be from 1 through 32")
     rows = json.loads(args.list.read_text(encoding="utf8"))
@@ -265,7 +284,13 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     results = [None] * len(rows)
-    runner = trial if args.dense_source_review else compare_reference
+    from functools import partial
+
+    runner = (
+        trial
+        if args.dense_source_review
+        else partial(compare_reference, pickup_rounds=args.pickup_rounds)
+    )
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         work = {
             pool.submit(runner, row, args.sources.resolve(), output, args.quality): i

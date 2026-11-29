@@ -307,6 +307,7 @@ def renderer_version():
         HERE / "festival.py",
         HERE / "shot_rhythm.py",
         HERE / "world_art.py",
+        HERE / "practical_marks.py",
         HERE / "wardrobe.py",
         HERE / "supports.py",
         HERE / "story_objects.py",

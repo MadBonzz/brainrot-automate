@@ -12,6 +12,7 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 import animate as art
 from world_art import city, practical, chest_badge
 
@@ -72,6 +73,12 @@ def make_scene(plan, shot):
             obj.scale = scale
         elif kind == "text":
             obj = art.label(part["text"], pos, part["font_size"], part["color"], parent)
+            if part.get("font_bounds"):
+                bpy.context.view_layer.update()
+                corners = obj.bound_box
+                span = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in (0, 1)]
+                if all(axis > .00001 for axis in span):
+                    obj.data.size *= min(limit / measured for limit, measured in zip(part["font_bounds"], span))
         elif kind == "practical":
             obj, _, _ = practical(dict(id=name, at=pos, kind=part["model"], color=part["color"],
                                        text=part.get("text",""), parts=[], scale=scale[0]))

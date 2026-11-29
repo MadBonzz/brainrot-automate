@@ -552,6 +552,8 @@ def practical(spec):
         for piece in leaf:
             piece.parent = hinge
             piece.location.x += .765
+        from practical_marks import apply as mark_practical
+        mark_practical(spec, root)
         center = 1.6
     elif kind == "parcel":
         b((0, 0, 0.27), (0.74, 0.54, 0.54), col)

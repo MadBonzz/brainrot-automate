@@ -110,3 +110,82 @@ class ReferencePerformanceTests(unittest.TestCase):
         shot = staging.compile_direction(data)["shots"][0]
         self.assertEqual(shot["hidden_after"], {"receiver": 0.55})
         self.assertIn(["receiver"], [c["focus"] for c in shot["cameras"]])
+
+    def test_animal_can_move_from_one_body_to_another_on_camera(self):
+        from film import continuity
+
+        shot = dict(
+            actors=[{"id": "a"}, {"id": "b"}],
+            events=[
+                dict(id="animal", anchor="a@head", start=0, end=0.1),
+                dict(id="animal", anchor="b@spine", start=0.3, end=0.75),
+            ],
+            cameras=[dict(focus=["animal", "a", "b"])],
+        )
+        claims = [
+            dict(number=1, claims=[dict(kind="convey", words="it climbed onto her")])
+        ]
+        continuity.check_coverage(claims, [shot])
+        shot["cameras"] = [dict(focus=["a"])]
+        with self.assertRaisesRegex(ValueError, "still needs convey"):
+            continuity.check_coverage(claims, [shot])
+
+    def test_reachable_handoff_changes_only_the_required_two_marks_and_grip(self):
+        from film.stage_repair import reachable_handoff
+        from test_physical_staging import design
+
+        d = design()
+        shot = d["shots"][0]
+        for a, x in zip(shot["actors"], (-1.7, 1.9)):
+            a.update(at=[x, 0], to=[x, 0])
+        shot["physical"]["actions"] = [
+            dict(
+                kind="handoff",
+                actor="sender",
+                subject="item",
+                target="receiver",
+                start=0.3,
+                end=0.8,
+            )
+        ]
+        original = deepcopy(d)
+        v = reachable_handoff(d, 0)["shots"][0]
+        self.assertEqual(d, original)
+        self.assertEqual(v["events"][0]["anchor"], "sender@wrist1")
+        gap = v["actors"][1]["at"][0] - v["actors"][0]["at"][0]
+        self.assertTrue(0.95 <= gap < 1.45)
+
+    def test_missing_unstaged_camera_does_not_produce_an_accepted_pickup(self):
+        from tools.reference_pickup import compile_take
+
+        with self.assertRaisesRegex(ValueError, "camera"):
+            compile_take(
+                dict(
+                    objects=[],
+                    tracks=[],
+                    cameras=[],
+                    holds=[],
+                    sky="777777",
+                    exposure=0.5,
+                ),
+                dict(assets={}, props=[]),
+                "room",
+                4,
+            )
+
+    def test_mechanical_door_state_is_distinct_from_its_inscription(self):
+        from film.practical_marks import door_words
+
+        self.assertEqual(door_words(dict(text="OPEN")), "")
+        self.assertEqual(door_words(dict(text="CLOSED", marking="?")), "?")
+        self.assertEqual(door_words(dict(text="41B")), "41B")
+
+    def test_an_already_supported_screening_does_not_render_another_take(self):
+        from tools.reference_pickup import revise
+        from pathlib import Path
+
+        film = Path("movie.mp4")
+        screening = dict(lines=[dict(status="supported")])
+        self.assertEqual(
+            revise(Path("."), film, screening, None, None, None), (film, screening)
+        )

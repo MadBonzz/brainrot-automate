@@ -78,7 +78,7 @@ def subtitle_masks(movie, folder, start, count, rate, ffmpeg):
     return boxes
 
 
-def sheet(movie, line, folder, ffmpeg):
+def sheet(movie, line, folder, ffmpeg, captions=True):
     # Cover the whole spoken interval, including the last frame-sized beat before the next cut.
     duration = line["end"] - line["start"]
     if duration <= 0:
@@ -93,7 +93,7 @@ def sheet(movie, line, folder, ffmpeg):
             f"fps={rate:.9f}:start_time=0",
             "scale=224:398:force_original_aspect_ratio=decrease",
             "pad=224:398:(ow-iw)/2:(oh-ih)/2",
-            *subtitle_masks(movie, folder, line["start"], count, rate, ffmpeg),
+            *(subtitle_masks(movie, folder, line["start"], count, rate, ffmpeg) if captions else []),
             f"tile={cols}x{rows}:nb_frames={count}:padding=2",
         ]
     )

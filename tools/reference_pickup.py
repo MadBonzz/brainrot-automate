@@ -133,7 +133,10 @@ def compile_take(data, timeline, place, seconds):
         elif k == "text":
             if not item["text"].strip() or len(item["text"]) > 36:
                 raise ValueError("Use short literal markings.")
-            obj.update(text=item["text"], font_size=size[0])
+            # Text is designed in the same upright X/Z plane as the sign holding it.
+            # Convert its authored tilt to Blender's local XY font plane.
+            obj.update(text=item["text"], font_size=1.0, font_bounds=[size[0], size[2]])
+            obj["rotation"] = [obj["rotation"][0] + 90, *obj["rotation"][1:]]
         objects.append(obj)
         ids.add(name)
     tracks = []
@@ -201,9 +204,11 @@ def compile_take(data, timeline, place, seconds):
     )
 
 
-def reshoot(job, candidate, result, assets, index=None):
+def reshoot(
+    job, candidate, result, assets, index=None, manifest=None, previous_take=None
+):
     timeline = read(candidate.parent / "timeline.json")
-    manifest = read(candidate.parent / "screening.json")
+    manifest = manifest or read(candidate.parent / "screening.json")
     source = read(job / "source/source.json")
     lines = manifest["lines"]
     if len(timeline["shots"]) != len(lines):
@@ -243,6 +248,11 @@ def reshoot(job, candidate, result, assets, index=None):
     place = scene["shot"]["place"]
     folder = folder / f"line-{index+1:02}"
     folder.mkdir(exist_ok=True)
+    if previous_take:
+        if previous_take["beat"] != index + 1:
+            raise ValueError("The prior take must cover the same interval.")
+        folder = folder / ("revision-" + previous_take["pickup_sha256"][:12])
+        folder.mkdir(exist_ok=True)
     diagnosis = old["reason"]
     shots = sorted(
         (
@@ -252,12 +262,30 @@ def reshoot(job, candidate, result, assets, index=None):
             / f"line-{index+1:02}"
         ).glob("frames.jpg")
     )
+    # The original and failed camera show opposite sides of the same problem.
+    target_time = (
+        line["start"] / (manifest["frames"] / manifest["fps"]) * source["duration"]
+    )
+    nearest = min(
+        enumerate(source["beats"], 1), key=lambda pair: abs(pair[1]["at"] - target_time)
+    )
+    reference_tiles = sorted(
+        (job / "source").glob(f"moving-*/event-{nearest[0]:02}.jpg")
+    )
+    if reference_tiles:
+        shots.extend(reference_tiles[-1:])
+    if previous_take:
+        previous_frames = Path(previous_take["clip"]).parent / "frames.jpg"
+        if previous_frames.exists():
+            shots.append(previous_frames)
     audit = dict(
         line=line["say"],
         visible_target=line["evidence"],
         previous=lines[max(0, index - 1)]["say"],
         following=lines[min(len(lines) - 1, index + 1)]["say"],
         finding=diagnosis,
+        prior_pickup_finding=previous_take["reason"] if previous_take else None,
+        original_event=nearest[1],
         props=[p0 for p0 in timeline["props"] if p0["place"] == place],
         cast=timeline["looks"],
         place=timeline["places"][place],
@@ -265,10 +293,12 @@ def reshoot(job, candidate, result, assets, index=None):
     )
     prompt = (
         "Direct this single replacement shot for a finished animated film. The old encode failed the attached visual evidence. Preserve the exact spoken line, location, established characters, clothing and colored props. "
+        "If an earlier pickup has been supplied, preserve the visual changes that worked and correct its specific failed evidence. Keep visual obstructions out of the lens-to-subject path. Establish a named prop before showing what happens to it. "
         "Build the promised action in world space so it is unmistakable before, during and after. No added narration, explanatory captions or labels. "
         "The stage faces -Y. Characters' feet are at z=0; adult eyes about z=2.1. Cameras should usually be in front at y=-4..-8. Up is z. "
         "Use a clear wide or shared eyeline, cut to readable action, then land the consequence. Use a continuous trajectory or joint rotations for the action. "
         "Known actors use kind actor and the cast id in model (repeat the same model under other unique object ids for crowds if appropriate). "
+        "Text faces the camera at -Y by default. Give the actual available lettering width in size.x and height in size.z and use zero rotation for an upright sign. "
         "Practical objects use kind practical with an exact prop id in model. Shape objects use the actual enclosing dimensions; arbitrary related pieces can be parented under a group. "
         "Keep the named place's environment. Add needed scenery yourself where the designed practicals don't show it. Don't bury the people in solid props. "
         "All ids unique. For roots and actor joints use tracks target <object-id> or <object-id>:head, spine, arm1, arm-1, elbow1, elbow-1, wrist1, wrist-1, leg1, leg-1, knee1, knee-1. "
@@ -282,30 +312,31 @@ def reshoot(job, candidate, result, assets, index=None):
         + json.dumps(audit, ensure_ascii=False)
     )
     plan_path = folder / "take.json"
-    if not plan_path.exists():
-        draft = generate(
-            prompt,
-            SCENE,
-            folder,
-            images=shots,
-            validator=lambda x: compile_take(x, timeline, place, duration),
-        )
-        p.save(plan_path, compile_take(draft, timeline, place, duration))
-    shot = read(plan_path)
     clip = folder / "pickup.mp4"
-    if not ensemble_review.correct_clip(
-        clip,
-        "ffprobe",
-        timeline["width"],
-        timeline["height"],
-        timeline["fps"],
-        scene["frames"],
-    ):
+    recipe = {
+        k: timeline[k] for k in ("fps", "width", "height", "places", "looks", "assets")
+    }
+    for attempt in range(3):
+        if not plan_path.exists():
+            draft = generate(
+                prompt,
+                SCENE,
+                folder,
+                images=shots,
+                validator=lambda x: compile_take(x, timeline, place, duration),
+            )
+            p.save(plan_path, compile_take(draft, timeline, place, duration))
+        if ensemble_review.correct_clip(
+            clip,
+            "ffprobe",
+            timeline["width"],
+            timeline["height"],
+            timeline["fps"],
+            scene["frames"],
+        ):
+            break
+        shot = read(plan_path)
         req = folder / "render.json"
-        recipe = {
-            k: timeline[k]
-            for k in ("fps", "width", "height", "places", "looks", "assets")
-        }
         p.save(
             req,
             dict(
@@ -313,8 +344,9 @@ def reshoot(job, candidate, result, assets, index=None):
                 shots=[dict(shot, frames=scene["frames"], output=str(clip))],
             ),
         )
-        with render_queue.slot(assets), (folder / "blender.log").open("w") as log:
-            subprocess.run(
+        log_path = folder / "blender.log"
+        with render_queue.slot(assets), log_path.open("w") as log:
+            run = subprocess.run(
                 [
                     "blender",
                     "-b",
@@ -330,9 +362,32 @@ def reshoot(job, candidate, result, assets, index=None):
                 ],
                 stdout=log,
                 stderr=log,
-                check=True,
             )
-    jpg = visual_review.sheet(clip, dict(start=0, end=duration), folder, "ffmpeg")
+        if run.returncode == 0:
+            if not ensemble_review.correct_clip(
+                clip,
+                "ffprobe",
+                timeline["width"],
+                timeline["height"],
+                timeline["fps"],
+                scene["frames"],
+            ):
+                raise RuntimeError(
+                    "The native take did not encode to its declared duration or dimensions."
+                )
+            break
+        error = log_path.read_text(errors="replace")[-3500:]
+        if attempt == 2 or "Traceback" not in error:
+            raise RuntimeError(f"Blender could not render this take. {error[-1000:]}")
+        plan_path.replace(folder / f"rejected-plan-{attempt+1}.json")
+        shutil.copyfile(log_path, folder / f"rejected-render-{attempt+1}.log")
+        prompt += (
+            "\nThis physical staging was rejected during its native render. Correct it while preserving the intended action.\n"
+            + json.dumps(dict(previous=shot, error=error))
+        )
+    jpg = visual_review.sheet(
+        clip, dict(start=0, end=duration), folder, "ffmpeg", captions=False
+    )
     blind = model_reading(
         folder, "blind", visual_review.OBSERVE, visual_review.OBSERVATION, [jpg]
     )
@@ -356,3 +411,217 @@ def reshoot(job, candidate, result, assets, index=None):
     )
     visual_review.save(folder / "result.json", data)
     return data
+
+
+def cut_in(original, result, pickup, assets, output):
+    """Replace precisely one interval while preserving the original spoken track."""
+    if pickup["status"] != "supported":
+        raise ValueError("The replacement must pass its independent visual reading.")
+    if (
+        screening.movie_hash(original) != result["candidate_sha256"]
+        or screening.movie_hash(Path(pickup["clip"])) != pickup["pickup_sha256"]
+    ):
+        raise ValueError("The reviewed picture changed before the edit.")
+    manifest = read(original.parent / "screening.json")
+    fps = manifest["fps"]
+    length = manifest["frames"]
+    first = round(pickup["start"] * fps)
+    last = round(pickup["end"] * fps)
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / "movie.mp4"
+    stamp = output / "edit-receipt.json"
+    key = continuity.signature([result["candidate_sha256"], pickup])
+    if (
+        stamp.exists()
+        and destination.is_file()
+        and read(stamp).get("key") == key
+        and read(stamp).get("sha256") == screening.movie_hash(destination)
+    ):
+        return destination
+    if (original.parent / "lines.ass").is_file():
+        shutil.copyfile(original.parent / "lines.ass", output / "lines.ass")
+    parts = []
+    segments = []
+    if first:
+        parts.append(f"[0:v]trim=end_frame={first},setpts=PTS-STARTPTS[lead]")
+        segments.append("[lead]")
+    filters = f"[1:v]trim=end_frame={last-first},setpts=PTS-STARTPTS"
+    if (output / "lines.ass").is_file():
+        filters += f",setpts=PTS+{first/fps:.9f}/TB,ass=lines.ass,setpts=PTS-STARTPTS"
+    parts.append(filters + "[pickup]")
+    segments.append("[pickup]")
+    if last < length:
+        parts.append(f"[0:v]trim=start_frame={last},setpts=PTS-STARTPTS[tail]")
+        segments.append("[tail]")
+    parts.append("".join(segments) + f"concat=n={len(segments)}:v=1:a=0[out]")
+    tmp = output / "edit.partial.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-threads",
+            "1",
+            "-i",
+            str(original.resolve()),
+            "-threads",
+            "1",
+            "-i",
+            pickup["clip"],
+            "-filter_complex_threads",
+            "2",
+            "-filter_complex",
+            ";".join(parts),
+            "-map",
+            "[out]",
+            "-map",
+            "0:a:0",
+            "-r",
+            str(fps),
+            "-c:v",
+            "libx264",
+            "-threads",
+            "2",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "16",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(tmp.resolve()),
+        ],
+        cwd=output,
+        check=True,
+    )
+    stream, _ = ensemble_review.video_info(original, "ffprobe")
+    if not ensemble_review.correct_clip(
+        tmp, "ffprobe", stream["width"], stream["height"], fps, length
+    ):
+        raise ValueError("The recut changed frame timing.")
+
+    def sound_digest(path):
+        return subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path.resolve()),
+                "-map",
+                "0:a:0",
+                "-c",
+                "copy",
+                "-f",
+                "hash",
+                "-hash",
+                "sha256",
+                "-",
+            ]
+        )
+
+    if sound_digest(original) != sound_digest(tmp):
+        raise ValueError("Audio packets changed during the picture edit.")
+    tmp.replace(destination)
+    p.save(
+        output / "screening.json",
+        dict(manifest, sha256=screening.movie_hash(destination)),
+    )
+    screening.inspect(destination, assets)
+    p.save(stamp, dict(key=key, sha256=screening.movie_hash(destination)))
+    return destination
+
+
+def revise(job, original, comparison, assets, reference, clock, rounds=2):
+    """Reblock a failed interval and retain the cut only after a full encoded comparison."""
+    from tools.compare_screening import compare
+
+    if rounds < 1 or all(row["status"] == "supported" for row in comparison["lines"]):
+        return original, comparison
+    if (
+        not (original.parent / "timeline.json").is_file()
+        or not (original.parent / "screening.json").is_file()
+    ):
+        return original, comparison
+    history = []
+    kept = original, comparison
+    previous = None
+    baseline = sum(row["status"] == "supported" for row in comparison["lines"])
+    for attempt in range(rounds):
+        pickup = reshoot(
+            job,
+            original,
+            comparison,
+            assets,
+            previous["beat"] - 1 if previous else None,
+            previous_take=previous,
+        )
+        if pickup is None:
+            break
+        entry = dict(pickup)
+        history.append(entry)
+        previous = pickup
+        if pickup["status"] == "supported":
+            out = original.parent / ("recut-" + pickup["pickup_sha256"][:12])
+            movie = cut_in(original, comparison, pickup, assets, out)
+            reviewed = compare(
+                movie, job / "source/source.json", reference, assets=assets, clock=clock
+            )
+            line = reviewed["lines"][pickup["beat"] - 1]
+            entry["recut_sha256"] = reviewed["candidate_sha256"]
+            entry["in_context"] = line
+            supported = sum(row["status"] == "supported" for row in reviewed["lines"])
+            entry["accepted"] = line["status"] == "supported" and supported > baseline
+            if entry["accepted"]:
+                kept = movie, reviewed
+                break
+            previous = dict(
+                pickup,
+                reason=line["reason"]
+                + " Check the action against its neighboring shots and actual caption position.",
+            )
+    p.save(
+        original.parent / "pickup-history.json",
+        dict(
+            original_sha256=comparison["candidate_sha256"],
+            selected_sha256=kept[1]["candidate_sha256"],
+            attempts=history,
+        ),
+    )
+    return kept
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("job", type=Path)
+    parser.add_argument("movie", type=Path)
+    parser.add_argument("comparison", type=Path)
+    parser.add_argument("--assets", type=Path, required=True)
+    parser.add_argument(
+        "--beat",
+        type=int,
+        help="One-based narration interval. Otherwise the editor selects a failed line.",
+    )
+    args = parser.parse_args()
+    job = args.job.resolve()
+    movie = args.movie.resolve()
+    result = read(args.comparison)
+    if args.beat is not None and not 1 <= args.beat <= len(result["lines"]):
+        parser.error("Beat outside the movie")
+    answer = reshoot(
+        job, movie, result, args.assets.resolve(), args.beat - 1 if args.beat else None
+    )
+    if answer:
+        print(json.dumps(answer, indent=2))
+        if answer["status"] == "supported":
+            print(
+                cut_in(
+                    movie, result, answer, args.assets.resolve(), movie.parent / "recut"
+                )
+            )

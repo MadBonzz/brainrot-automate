@@ -74,10 +74,85 @@ def render(
             design = repair(job, story, design, failed, reason)
 
 
+def reachable_handoff(design, index):
+    """Offer the object on the inward wrist of two separated, front-readable performers."""
+    from copy import deepcopy
+    from .blocking import position
+
+    trial = deepcopy(design)
+    shot = trial["shots"][index]
+    cast = {a["id"]: a for a in shot["actors"]}
+    heights = {a["id"]: a["height"] for a in trial["looks"]}
+    actions = [
+        a for a in shot.get("physical", {}).get("actions", []) if a["kind"] == "handoff"
+    ]
+    if len(actions) != 1:
+        return None
+    action = actions[0]
+    left = cast[action["actor"]]
+    right = cast[action["target"]]
+    at = (action["start"] + action["end"]) / 2
+    p_left, p_right = position(left, at), position(right, at)
+    sign = 1 if p_left[0] <= p_right[0] else -1
+    mid = [(p_left[i] + p_right[i]) / 2 for i in (0, 1)]
+    gap = (heights[left["id"]] + heights[right["id"]]) * 0.52 + 0.09
+    for actor, other, side in ((left, right, -sign), (right, left, sign)):
+        if actor.get("mount", {}).get("prop") or actor.get("support", {}).get("prop"):
+            return None
+        actor.update(
+            at=[mid[0] + side * gap / 2, mid[1]],
+            to=[mid[0] + side * gap / 2, mid[1]],
+            facing=0,
+            end_facing=0,
+            look_at=other["id"],
+        )
+    previous = [
+        e
+        for e in shot["events"]
+        if e["id"] == action["subject"] and e["end"] <= action["start"]
+    ]
+    if previous:
+        grip = max(previous, key=lambda e: e["end"])
+        grip["anchor"] = f"{left['id']}@wrist{sign}"
+        grip["to"] = [0, -0.11, -0.045]
+    else:
+        if action["start"] < 0.10:
+            return None
+        shot["events"].append(
+            dict(
+                id=action["subject"],
+                anchor=f"{left['id']}@wrist{sign}",
+                to=[0, -0.11, -0.045],
+                text=next(
+                    p["text"] for p in trial["props"] if p["id"] == action["subject"]
+                ),
+                spin=0,
+                start=0,
+                end=0.07,
+            )
+        )
+        shot["events"].sort(key=lambda e: e["start"])
+    return trial if trial != design else None
+
+
 def repair(job, story, design, index, reason):
     claims = continuity.claims(job, story)["beats"]
     from copy import deepcopy
 
+    if (
+        "handoff contact cannot be reached" in reason
+        or "two hands do not meet" in reason
+    ):
+        fitted = reachable_handoff(design, index)
+        if fitted is not None:
+            try:
+                ensemble.check_direction(fitted, story)
+                continuity.check_coverage([claims[index]], [fitted["shots"][index]])
+            except ValueError:
+                pass
+            else:
+                planning.save(job / "direction.json", fitted)
+                return fitted
     p = planning
     original = design["shots"][index]
     local = [prop for prop in design["props"] if prop["place"] == original["place"]]
