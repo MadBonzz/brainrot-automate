@@ -3,7 +3,7 @@
 # Keep the black level and the brightest practicals readable in the night grades.
 GRADES = {
     "moonlight": (
-        "eq=contrast=1.10:brightness=-0.030:saturation=0.93",
+        "eq=contrast=1.035:brightness=0.005:gamma=1.12:saturation=1.02",
         "colorbalance=rs=-.018:bs=.042:rm=-.022:bm=.066:bh=.020:pl=1",
     ),
     "lamplight": (

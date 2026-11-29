@@ -8,7 +8,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from film import continuity, ensemble, ensemble_review, planning, screening, visual_review
+from film import (
+    continuity,
+    ensemble,
+    ensemble_review,
+    planning,
+    screening,
+    visual_review,
+)
 
 
 def source_notes(movie, transcript, job, seconds):
@@ -22,10 +29,14 @@ def source_notes(movie, transcript, job, seconds):
         key = continuity.signature([screening.movie_hash(image), visual_review.OBSERVE])
         receipt = part / (key + ".json")
         if not receipt.exists():
-            notes = planning.generate(visual_review.OBSERVE, visual_review.OBSERVATION, part, images=[image])
+            notes = planning.generate(
+                visual_review.OBSERVE, visual_review.OBSERVATION, part, images=[image]
+            )
             planning.check(notes, visual_review.OBSERVATION)
             planning.save(receipt, notes)
-        chunks.append(dict(start=start, end=end, **json.loads(receipt.read_text(encoding="utf8"))))
+        chunks.append(
+            dict(start=start, end=end, **json.loads(receipt.read_text(encoding="utf8")))
+        )
     schema = planning.obj(
         events=planning.arr(planning.S),
         relationships=planning.arr(planning.S),
@@ -35,16 +46,22 @@ def source_notes(movie, transcript, job, seconds):
 
     def validate(data):
         if not data["events"] or not data["visual_tests"]:
-            raise ValueError("Identify the actual story events and independently observable visual tests.")
+            raise ValueError(
+                "Identify the actual story events and independently observable visual tests."
+            )
 
     prompt = (
         "Reconstruct the story from its ordered transcript and these silent observations. "
         "Record rule, goal, subsequent choices, causal bridges, final consequence, comic details, "
         "relative actor positions and prop ownership. Identify visible source intervals that test these. "
         "Distinguish uncertainty. Paraphrase the story without quoting its narration.\n"
-        + json.dumps(dict(transcript=transcript, observations=chunks), ensure_ascii=False)
+        + json.dumps(
+            dict(transcript=transcript, observations=chunks), ensure_ascii=False
+        )
     )
-    return planning.stage(job, "source-outline-" + continuity.signature(prompt), schema, prompt, validate)
+    return planning.stage(
+        job, "source-outline-" + continuity.signature(prompt), schema, prompt, validate
+    )
 
 
 def trial(row, sources, output, quality):
@@ -56,7 +73,9 @@ def trial(row, sources, output, quality):
     stream, _ = ensemble_review.video_info(source, "ffprobe")
     seconds = round(float(stream["duration"]))
     if not 12 <= seconds <= 180:
-        raise ValueError("The source exceeds the episode duration supported by this pipeline.")
+        raise ValueError(
+            "The source exceeds the episode duration supported by this pipeline."
+        )
     text = words.read_text(encoding="utf8").strip()
     if not text:
         raise ValueError("The source transcript is empty.")
@@ -70,7 +89,10 @@ def trial(row, sources, output, quality):
         "Each beat needs a role and its one-based earlier cause; use zero for a setup.\n"
         + json.dumps(outline)
     )
-    schema = dict(ensemble.STORY, properties={**ensemble.STORY["properties"], "source_cut": planning.S})
+    schema = dict(
+        ensemble.STORY,
+        properties={**ensemble.STORY["properties"], "source_cut": planning.S},
+    )
 
     def check(story):
         ensemble.check_story(story)
@@ -79,9 +101,19 @@ def trial(row, sources, output, quality):
         if verdict["verdict"] != "pass":
             raise ValueError(verdict["correction"])
 
-    planning.stage(job, "story", schema, prompt, check, dict(source_cut=row["url"], seconds=seconds))
-    planning.save(job / "request.json", dict(idea=prompt, seconds=seconds, format=2, generated=False))
-    subprocess.run(
+    planning.stage(
+        job,
+        "story",
+        schema,
+        prompt,
+        check,
+        dict(source_cut=row["url"], seconds=seconds),
+    )
+    planning.save(
+        job / "request.json",
+        dict(idea=prompt, seconds=seconds, format=2, generated=True),
+    )
+    process = subprocess.run(
         [
             sys.executable,
             str(ROOT / "movie.py"),
@@ -93,10 +125,19 @@ def trial(row, sources, output, quality):
             "--asset-dir",
             str(output / "assets"),
         ],
-        check=True,
+        check=False,
     )
     cut = job / quality / "movie.mp4"
-    report = json.loads((cut.parent / "model-visual-review.json").read_text(encoding="utf8"))
+    if process.returncode:
+        cut = cut.with_name("review-candidate.mp4")
+        if not cut.is_file():
+            process.check_returncode()
+    report_path = cut.parent / "model-visual-review.json"
+    if not report_path.exists() or json.loads(
+        report_path.read_text(encoding="utf8")
+    ).get("sha256") != screening.movie_hash(cut):
+        report_path = visual_review.review(cut)
+    report = json.loads(report_path.read_text(encoding="utf8"))
     if report["sha256"] != screening.movie_hash(cut):
         raise ValueError("The visual reading does not match the candidate encode.")
     comparison = planning.obj(
@@ -108,44 +149,153 @@ def trial(row, sources, output, quality):
         "Compare the independently observed candidate to the source tests. Assess narrative "
         "progression, screen geography, motivated motion, legible prop contacts, environmental scale "
         "and timing. Identify specific failed source/candidate intervals. If sampled evidence is "
-        "insufficient, return needs_revision.\n" + json.dumps([outline, report], ensure_ascii=False)
+        "insufficient, return needs_revision.\n"
+        + json.dumps([outline, report], ensure_ascii=False)
     )
 
     def validate_comparison(result):
-        if not result["evidence"] or (result["status"] == "meets_reference" and result["gaps"]):
-            raise ValueError("Give observable evidence and resolve any outstanding gaps.")
+        if not result["evidence"] or (
+            result["status"] == "meets_reference" and result["gaps"]
+        ):
+            raise ValueError(
+                "Give observable evidence and resolve any outstanding gaps."
+            )
 
     result = planning.stage(
-        job, "comparison-" + continuity.signature(compare), comparison, compare, validate_comparison
+        job,
+        "comparison-" + continuity.signature(compare),
+        comparison,
+        compare,
+        validate_comparison,
     )
     return dict(
-        **result,
+        **(dict(result, status="needs_revision") if process.returncode else result),
+        release_passed=process.returncode == 0,
         movie=str(cut),
         source_sha256=screening.movie_hash(source),
         candidate_sha256=report["sha256"],
     )
 
 
+def compare_reference(row, sources, output, quality):
+    from tools.compare_screening import compare, motion_evidence
+    from tools.reference_inputs import reference_outline
+    from tools.reference_performance import direct_reference
+
+    base = output / row["id"]
+    base.mkdir(exist_ok=True)
+    outline = reference_outline(row, sources, base)
+    digest = screening.movie_hash(outline)
+    job = base / digest[:16]
+    job.mkdir(exist_ok=True)
+    # Keep cached performances bound to the actual source and its independent reading.
+    import shutil
+
+    shutil.copytree(outline.parent, job / "source", dirs_exist_ok=True)
+    direct_reference(job, row)
+    story = json.loads((job / "story.json").read_text(encoding="utf8"))
+    planning.save(
+        job / "request.json",
+        dict(
+            idea="Adapt " + row["title"],
+            seconds=story["seconds"],
+            format=2,
+            generated=True,
+        ),
+    )
+    assets = output / "assets"
+    args = [
+        sys.executable,
+        str(ROOT / "movie.py"),
+        "--resume",
+        str(job),
+        "--asset-dir",
+        str(assets),
+        "--quality",
+        quality,
+    ]
+    cut = job / quality / "movie.mp4"
+    process = subprocess.run(args, check=False)
+    if process.returncode:
+        cut = cut.with_name("review-candidate.mp4")
+        if not cut.is_file():
+            process.check_returncode()
+    ref, clock = motion_evidence(sources, row["id"])
+    verdict = compare(cut, job / "source/source.json", ref, assets=assets, clock=clock)
+    result = {
+        **verdict,
+        "status": verdict["verdict"] if not process.returncode else "needs_revision",
+        "movie": str(cut),
+        "reference": row,
+    }
+    planning.save(job / "comparison.json", result)
+    return result
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("sources", type=Path, help="Each video ID has a .mp4 and a .txt transcript.")
-    p.add_argument("output", type=Path)
-    p.add_argument("--list", type=Path, default=ROOT / "tests/fixtures/reference_holdout.json")
-    p.add_argument("--quality", choices=("preview", "review", "final"), default="preview")
-    a = p.parse_args()
-    rows = json.loads(a.list.read_text(encoding="utf8"))
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    results = []
-    for i, row in enumerate(rows, 1):
-        print(f"{i}/{len(rows)} {row['creator']} — {row['title']}", flush=True)
-        try:
-            result = trial(row, a.sources.resolve(), out, a.quality)
-        except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
-            result = dict(status="blocked", reason=str(exc))
-        results.append(dict(reference=row, **result))
-        planning.save(out / "results.json", results)
-    return 0 if results and all(r["status"] == "meets_reference" for r in results) else 1
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "sources",
+        type=Path,
+        help="Per ID, provide .mp4 and .txt, or a folder with all.jpg, board-info.json, and spoken.json.",
+    )
+    parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--list", type=Path, default=ROOT / "tests/fixtures/reference_holdout.json"
+    )
+    parser.add_argument(
+        "--quality", choices=("preview", "review", "final"), default="preview"
+    )
+    parser.add_argument(
+        "--jobs", type=int, default=1, help="Number of titles to process concurrently."
+    )
+    parser.add_argument(
+        "--dense-source-review",
+        action="store_true",
+        help="Use the original six-second source analysis and release-screening path. Requires full movies.",
+    )
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= 32:
+        parser.error("--jobs must be from 1 through 32")
+    rows = json.loads(args.list.read_text(encoding="utf8"))
+    if len({r["id"] for r in rows}) != len(rows):
+        parser.error("Reference IDs must be distinct")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    results = [None] * len(rows)
+    runner = trial if args.dense_source_review else compare_reference
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        work = {
+            pool.submit(runner, row, args.sources.resolve(), output, args.quality): i
+            for i, row in enumerate(rows)
+        }
+        for n, completed in enumerate(as_completed(work), 1):
+            i = work[completed]
+            row = rows[i]
+            try:
+                result = completed.result()
+            except (
+                ValueError,
+                RuntimeError,
+                OSError,
+                subprocess.CalledProcessError,
+            ) as error:
+                result = {"status": "blocked", "reason": str(error)}
+            results[i] = dict(
+                reference=row, **{k: v for k, v in result.items() if k != "reference"}
+            )
+            print(
+                f"{n}/{len(rows)} {row['creator']} — {row['title']} — {result['status']}",
+                flush=True,
+            )
+            planning.save(
+                output / "results.json", [r for r in results if r is not None]
+            )
+    return (
+        0 if results and all(r["status"] == "meets_reference" for r in results) else 1
+    )
 
 
 if __name__ == "__main__":

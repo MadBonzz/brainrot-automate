@@ -129,10 +129,12 @@ def compile_shot(shot, heights, props, before):
         start, end = action["start"], action["end"]
         if not 0 <= start < end <= 1:
             raise ValueError("A physical action needs increasing times within its shot.")
+        # A spontaneous disappearance needs a subject, but no second person to cause it.
+        performer_vanish = kind == "vanish" and subject in actors
         if (
-            (kind != "convey" and actor not in actors)
-            or subject not in props
-            or props[subject]["place"] != shot["place"]
+            (kind not in ("convey", "vanish") and actor not in actors)
+            or (kind == "vanish" and actor and actor not in actors)
+            or (not performer_vanish and (subject not in props or props[subject]["place"] != shot["place"]))
         ):
             raise ValueError(f"Unknown performer or local evidence object for {kind}.")
         if start < previous_end:
@@ -196,6 +198,9 @@ def compile_shot(shot, heights, props, before):
             ):
                 raise ValueError("The screen must contain the named cast member's likeness.")
             seen = {subject}
+        elif performer_vanish:
+            shot.setdefault("hidden_after", {})[subject] = (start + end) / 2
+            seen = {subject}
         elif kind in ("vanish", "inscribe", "append"):
             prior = [e for e in shot["events"] if e["id"] == subject and e["end"] <= start]
             state = prior[-1] if prior else before[subject]
@@ -252,7 +257,7 @@ def compile_shot(shot, heights, props, before):
                     drift=0,
                 )
             if kind == "vanish":
-                cam.update(move="hold", drift=0)
+                cam.update(move="hold", drift=0, detail=dict(kind="vanish", subject=subject))
             if kind in ("inscribe", "append"):
                 cam.update(size=max(1.4, 2.65 * props[subject]["scale"]), angle=0, elevation=2, drift=0)
             if kind == "display":

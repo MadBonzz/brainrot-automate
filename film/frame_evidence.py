@@ -42,7 +42,14 @@ def check(scene, shot, targets, rigs, visible):
             if not pieces:
                 raise ValueError(f"{action['subject']} has no visible geometry at frame {frame}.")
             point = p.translation + Vector((0, 0, height))
-            if kind == "convey":
+            if kind == "vanish":
+                # A hollow/custom mesh can have air at its origin. Require a genuinely
+                # visible front surface before the held shot shows it disappear.
+                centers = [o.evaluated_get(graph).matrix_world @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)
+                           for o in pieces]
+                if not any(readable(scene, cam, graph, prop, v, visible) for v in centers):
+                    raise ValueError(f"{action['subject']} has no readable surface before it disappears at frame {frame}.")
+            elif kind == "convey":
                 material = shot["cargo_sockets"]
                 source, dest = action["actor"], action["target"]
                 a = targets[source][0].matrix_world @ Vector(material[source])

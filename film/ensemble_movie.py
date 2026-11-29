@@ -7,7 +7,7 @@ import json
 import subprocess
 import time
 from pathlib import Path
-from . import assets, audio, planning, storage, ensemble_review, ensemble, grading, vistas, character_props, blocking, portrait, staging
+from . import assets, audio, planning, storage, ensemble_review, ensemble, grading, vistas, character_props, blocking, portrait, staging, supports, render_queue
 
 HERE = Path(__file__).resolve().parent
 
@@ -307,6 +307,8 @@ def renderer_version():
         HERE / "festival.py",
         HERE / "shot_rhythm.py",
         HERE / "world_art.py",
+        HERE / "wardrobe.py",
+        HERE / "supports.py",
         HERE / "story_objects.py",
         HERE / "story_sets.py",
         HERE / "surface_art.py",
@@ -321,7 +323,7 @@ def renderer_version():
 def render(
     job, story, d, quality, blender, ffmpeg, root, directory, names, storyboard=False, prepare_only=False
 ):
-    d = staging.compile_direction(blocking.expand(character_props.expand(d)))
+    d = staging.compile_direction(blocking.expand(supports.apply(character_props.expand(d))))
     fps = 30
     ffprobe = str(Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix))
     w, h = {"preview": (432, 768), "review": (720, 1280), "final": (1080, 1920)}[quality]
@@ -484,7 +486,7 @@ def render(
         flush=True,
     )
     if cached < len(shots):
-        with (dst / "blender.log").open("w") as log:
+        with render_queue.slot(root), (dst / "blender.log").open("w") as log:
             proc = subprocess.Popen(
                 [*command, str(dst / "timeline.json")], stdout=log, stderr=subprocess.STDOUT
             )

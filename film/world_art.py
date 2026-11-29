@@ -1,6 +1,6 @@
 """Reusable dressing and practical props for the ensemble stage. All meshes face -Y."""
 
-from math import pi, sin, cos, tau
+from math import pi, sin, cos, tau, radians
 import bpy
 from animate import part, empty, label, rgb
 from props import geometry, CATALOG
@@ -10,12 +10,14 @@ SKIN = {"amber": "E9AA78", "umber": "9F6048", "bronze": "BC7956", "rose": "F0BA9
 
 def costume(base, look):
     joints = {o.get("shortfilm_joint"): o for o in base.children_recursive}
+    skin = look.get("skin_paint", "natural")
+    skin = SKIN[look["skin"]] if skin == "natural" else skin
     for o in base.children_recursive:
         if o.type != "MESH":
             continue
         for old, new in [
-            ("skin", SKIN[look["skin"]]),
-            ("skin2", SKIN[look["skin"]]),
+            ("skin", skin),
+            ("skin2", skin),
             ("brown", look["hair"]),
             ("mahogany", look["hair"]),
         ]:
@@ -143,12 +145,19 @@ def costume(base, look):
             part((0, 0.02, -0.63), (0.14, 0.13, 0.68), "C6D1D6", wrist, "sail", (0.03, side * 0.17, 0))
 
 
+    for piece in look.get("trim_parts", []):
+        part(piece["at"], piece["size"], piece["color"], joints[piece["joint"]],
+             piece["shape"], tuple(radians(v) for v in piece["rotation"]))
+
+
 def chest_badge(rig, text):
+    from film.wardrobe import literal_badge
+    text = literal_badge(text)
     if not text:
         return
     spine = rig["spine"]
     part((0, -0.312, 0.46), (0.49, 0.045, 0.44), "ivory", spine)
-    label(text, (0, -0.344, 0.465), 0.32, "navy", spine)
+    label(text, (0, -0.344, 0.465), min(0.32, 0.61 / max(1, len(text))), "navy", spine)
 
 
 def sign(text, xyz, width, height, color="navy", ink="ivory", parent=None):
@@ -440,6 +449,15 @@ def practical(spec):
 
     if kind in KINDS:
         center = build(kind, b, col)
+        if kind == "bed":
+            rise = spec.get("platform_rise", 0)
+            for child in root.children:
+                child.location.z += rise
+            clearance = .255 + rise
+            for x in (-.64, .64):
+                for y in (-1.00, 1.00):
+                    b((x, y, clearance/2), (.105, .105, clearance), "brown")
+            center += rise
         if kind == "elevator" and spec.get("directory", bool(spec["text"])):
             b((0, 0.50, 1.83), (1.27, 0.13, 1.47), "navy")
             lettering = label("", (0, 0.422, 1.86), 0.205, "ivory", root)

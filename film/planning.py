@@ -50,7 +50,7 @@ def save(path, value):
 
 def check(value, schema, field="result"):
     typ = schema["type"]
-    good = {"string": isinstance(value, str), "number": type(value) in (int, float),
+    good = {"string": isinstance(value, str), "boolean": type(value) is bool, "number": type(value) in (int, float),
             "integer": type(value) is int, "array": isinstance(value, list), "object": isinstance(value, dict)}
     if not good[typ] or ("enum" in schema and value not in schema["enum"]):
         raise ValueError(f"Invalid {field}: {value!r}")
@@ -82,7 +82,7 @@ def generate(prompt, schema, job, images=()):
         work = Path(temp).resolve()
         fmt, result = work / "schema.json", work / "result.json"
         save(fmt, provider_schema(schema))
-        cmd = [exe, "exec", "-c", 'model_provider="openai"', "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--output-schema",
+        cmd = [exe, "exec", "-c", 'model_provider="openai"', "-c", "project_doc_max_bytes=0", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--output-schema",
                str(fmt), "-o", str(result)]
         for image in images:
             cmd.extend(["--image", str(Path(image).resolve())])
@@ -149,7 +149,7 @@ def design_checks(value, story):
         raise ValueError("Custom props require 1–30 primitive parts.")
 
 
-def stage(job, name, schema, prompt, validate, fixed=None):
+def stage(job, name, schema, prompt, validate, fixed=None, attempts=2):
     fixed = fixed or {}
     generated_schema = obj(**{k:v for k, v in schema['properties'].items() if k not in fixed}) if fixed else schema
     target = job / (name + ".json")
@@ -160,7 +160,9 @@ def stage(job, name, schema, prompt, validate, fixed=None):
         check(value, schema)
         validate(value)
         return value
-    for attempt in range(2):
+    base_prompt = prompt
+    for attempt in range(attempts):
+        value = None
         try:
             value = generate(prompt, generated_schema, job)
             if isinstance(value, dict):
@@ -168,9 +170,11 @@ def stage(job, name, schema, prompt, validate, fixed=None):
             check(value, schema)
             validate(value)
         except ValueError as exc:
-            if attempt:
+            if attempt + 1 == attempts:
                 raise
-            prompt += "\nYour previous response failed validation. Fix this: "+str(exc)
+            prompt = base_prompt + "\nYour previous response failed validation. Correct this: " + str(exc)
+            if attempts > 2 and value is not None:
+                prompt += "\nRejected proposal: " + json.dumps(value, ensure_ascii=False)
             continue
         save(target, value)
         return value

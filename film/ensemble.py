@@ -4,7 +4,7 @@ import json
 import math
 import re
 from . import planning as p
-from . import assets, blocking, vistas, staging, continuity
+from . import assets, blocking, vistas, staging, continuity, wardrobe, supports
 from .props import CATALOG
 from .story_objects import KINDS as STORY_PROPS
 
@@ -38,6 +38,8 @@ LOOK = obj(
     height=N,
 )
 LOOK["properties"]["form"] = enum("human paper rock scissors")
+LOOK["properties"]["skin_paint"] = wardrobe.PAINT
+LOOK["properties"]["trim_parts"] = arr(wardrobe.PIECE)
 PLACE = obj(
     id=S,
     kit=enum(
@@ -75,6 +77,7 @@ ACTOR["properties"]["gaze"] = arr(obj(at=N, focus=S))
 ACTOR["properties"]["lift"] = V
 ACTOR["properties"]["pitch"] = V
 ACTOR["properties"]["mount"] = obj(prop=S, socket=S)
+ACTOR["properties"]["support"] = obj(prop=S, from_pose=enum(" ".join(supports.POSES)), to_pose=enum(" ".join(supports.POSES)))
 ACTOR["properties"]["pose"] = enum("live frozen")
 EVENT = obj(id=S, anchor=S, to=V, text=S, spin=N, start=N, end=N)
 CAM = obj(start=N, focus=arr(S), size=N, angle=N, elevation=N, drift=N)
@@ -127,8 +130,10 @@ def check_story(story):
     cast = unique(story["cast"], "cast")
     beats = story["beats"]
     minimum_cast = 1 if "source_cut" in story else 4
-    if not minimum_cast <= len(cast) <= 10 or story["lead"] not in cast:
-        raise ValueError(f"Give {minimum_cast}–10 people distinct jobs and wants and identify the lead.")
+    if not minimum_cast <= len(cast) <= 10:
+        raise ValueError(f"Cast size {len(cast)} is outside {minimum_cast}–10.")
+    if story["lead"] not in cast:
+        raise ValueError(f"The lead {story['lead']!r} must be a cast ID. Available IDs: {sorted(cast)}")
     locked = [b["edit_frames"] for b in beats if "edit_frames" in b]
     if any("pickup" in b and (not isinstance(b["pickup"], str) or not b["pickup"].strip()) for b in beats):
         raise ValueError("A dialogue pickup needs a spoken line.")
@@ -263,7 +268,7 @@ def vector(v, n):
 
 
 def check_direction(d, story, partial=False):
-    d = staging.compile_direction(blocking.expand(d))
+    d = staging.compile_direction(blocking.expand(supports.apply(d)))
     cast = unique(d["looks"], "looks")
     places = unique(d["places"], "places")
     props = unique(d["props"], "props")
@@ -276,6 +281,7 @@ def check_direction(d, story, partial=False):
     if len(d["shots"]) != len(story["beats"]):
         raise ValueError("Supply one blocking setup per spoken beat.")
     for x in d["looks"]:
+        wardrobe.validate(x)
         if not 0.68 <= x["height"] <= 1.35:
             raise ValueError("Character height scale is .68–1.35.")
     prop_by_place = {key: set() for key in places}
@@ -384,8 +390,9 @@ def check_direction(d, story, partial=False):
                 raise ValueError(f"Camera in beat {n} needs a single onstage reaction and a known action.")
             if c.get("vista", "stage") not in ["stage", *vistas.KINDS]:
                 raise ValueError(f"Unknown location view in beat {n}.")
-            if not c["focus"] or not set(c["focus"]) <= actors | local or not 1.1 <= c["size"] <= 14:
-                raise ValueError(f"Camera {n} needs onstage targets and a 1.1–14 unit horizontal field.")
+            minimum_width = 0.48 if c.get("detail", {}).get("kind") == "panel" else 1.1
+            if not c["focus"] or not set(c["focus"]) <= actors | local or not minimum_width <= c["size"] <= 14:
+                raise ValueError(f"Camera {n} needs onstage targets and a {minimum_width}–14 unit horizontal field.")
             if not 0 <= c["start"] < 1 or (i and c["start"] <= cams[i - 1]["start"]):
                 raise ValueError(f"Beat {n} camera cuts must increase.")
     if not partial and (
@@ -505,7 +512,7 @@ Ferris wheel; glasshouse has greenhouse arches, seedling beds and a water tower.
 for plot objects. Practical raincloud drops rain below its base (stage near z=3.5); bouquet supports
 CLOSED, OPEN and CLAP; cistern supports EMPTY, HALF and FULL. Use dialogue entries only for verbatim lines spoken by a visible character; leave voice-over unassigned. Set cue.play to accent for a single
 native-speed action, cycle for repeating work, sustain to hold a pose. Camera move hold locks the frame,
-follow tracks the target, arc orbits, punch closes in quickly and reveal opens out. Use brief splash, dust, petals or glint accents at physical contacts and discoveries. Attach each to an onstage focus ID. Reserve them for events a viewer should notice. All timings follow anchors. A passenger may mount a prop for the entire shot using mount.prop and mount.socket. Both fields are empty for an independent actor. The stock balloon has a standing socket named basket. For a new carrier supply a sockets entry with local floor center at (x,y,z) and clear interior width, depth and height in size. Keep carrier events in world space and both actor at/to equal to its initial floor mark. Use multiple cuts during long beats,
+follow tracks the target, arc orbits, punch closes in quickly and reveal opens out. Use brief splash, dust, petals or glint accents at physical contacts and discoveries. Attach each to an onstage focus ID. Reserve them for events a viewer should notice. All timings follow anchors. Use support with a local bed, bench, schooldesk or stand to seat, lie, stand on it or hide under a raised bed. from_pose and to_pose are free, seated, standing, lying or under. Leave prop empty for unsupported actors. A passenger may mount a prop for the entire shot using mount.prop and mount.socket. Both fields are empty for an independent actor. The stock balloon has a standing socket named basket. For a new carrier supply a sockets entry with local floor center at (x,y,z) and clear interior width, depth and height in size. Keep carrier events in world space and both actor at/to equal to its initial floor mark. Use multiple cuts during long beats,
 e.g. wide proof, insert, delayed reaction. A listening actor has empty cues and holds position. Add a limb performance only when a character deliberately changes something the viewer needs to see. Only explicitly repeated work uses cycle.
 Use the same coordinates across cuts in one place. Set look_at to a visible actor or prop ID, or empty for a neutral gaze. Actors face -Y at 0 degrees. X is screen right. Floor Z=0.
 Use finish textured for patterned street surfaces and architecture. Choose grade natural, moonlight, lamplight, sunset, neon or dream to suit the light source. Choose a specific kit such as market, bedroom, lockup, grove, belfry, skyport or canyon. Stage handheld items at the wrist. Give creatures and large machinery their own low or profile view. An actor can change gaze during the shot with gaze entries (at, focus), rise/fall with lift [startZ,endZ], or lean with pitch [startDegrees,endDegrees]. For a limited-color world, selective_color lists the IDs that retain color. Use an empty list for natural full color, normal human form and live pose for ordinary people, [0,0] for unused lift and pitch, and atmosphere kind none in clear scenes. Choose scoreboard for a ranked list and skytype for floating command text. Atmosphere supports fog, sunpatch, eclipse, flicker, blackout and dawn across start/end fractions.
@@ -518,7 +525,7 @@ A hatch opens with event text OPEN and closes with CLOSED. Use a mark prop as an
 not plot objects. Camera auto-centers on listed actor/prop IDs, size is horizontal visible world width
 (2 portrait, 4 two-shot, 8 establishing). angle is degrees from straight ahead; elevation degrees above target;
 drift is modest horizontal orbit in degrees. All starts/ends are beat fractions. Face and camera angles use degrees.
-Give recurring people distinct silhouettes and use actions with purposeful timing. Match looks and witness IDs exactly.
+Give recurring people distinct silhouettes and use actions with purposeful timing. Put only literal printed rank or initials in badge. Create stripes, horns, masks and costume details as trim_parts attached to joints in local units, rotations in degrees. Use skin_paint for nonhuman colors. Leave trim_parts empty and skin_paint natural when the existing outfit fits. Match looks and witness IDs exactly.
 The physical block is executable. Use empty boundaries/actions only for shots without such claims. A boundary is a persistent rule for EVERY shot in that place while the rule applies. Use ring_boundary (radius 3 times scale, inside/outside) or straight_boundary (local X stripe, back = positive Y). Exceptions names only people explicitly breaking the rule. Stage all ordinary residents including extras on the permitted side. A handoff needs a preceding wrist anchor and one handoff action per recipient, in order. Supply the source owner as actor, item as subject, recipient as target. The compiler creates the receiving wrist event. For convey, actor is the sending support prop, subject is the cargo prop, and target is the receiving support prop. Use for a load moving between platforms or baskets. Define their cargo sockets (or use stand, bench or balloon), and place the load at the first socket. Make any actor or mechanism propelling the load visible. For a tether, actor travels, subject is the tow anchor and target is the distinct visible environment or destination. For a person on a screen, subject is a video_display prop and target is its depicts cast ID; leave depicts empty for other props. For vanish, target is empty; hold on the same site before and after the object disappears. For inscribe, target is the new literal lettering. For append, target is a single new entry, preserving preceding entries on the same panel. Use a board, signal or the built-in elevator directory and give the initial state in text. Stage both actions when a disappearance causes a new name to appear. Supply an action interval aligned with the spoken claim. Doors include an adjoining partition and swing about a hinge with event text OPEN or CLOSED. Place fixed architecture on the perimeter. Use a mark for a camera target; marks have no renderable surface.
 Story: {json.dumps(story, ensure_ascii=False)}"""
     if prop_id:
@@ -526,9 +533,28 @@ Story: {json.dumps(story, ensure_ascii=False)}"""
         if prop_model:
             direction_prompt += " Its saved visual model is " + json.dumps(prop_model)
     if (job / "direction.json").is_file():
-        return story, p.stage(
-            job, "direction", DIRECTION, direction_prompt, lambda d: check_direction(d, story)
-        )
+        design = p.stage(job, "direction", DIRECTION, direction_prompt, lambda d: check_direction(d, story))
+        dress_file = job / "costume-design.json"
+        if dress_file.is_file():
+            from .continuity import signature
+            dressing = json.loads(dress_file.read_text(encoding="utf8"))
+            if dressing["input"] == signature(design["looks"]):
+                design = dict(design, looks=dressing["looks"])
+                p.check(design, DIRECTION)
+                check_direction(design, story)
+        support_file = job / "support-design.json"
+        if support_file.is_file():
+            from .continuity import signature
+            rests = json.loads(support_file.read_text(encoding="utf8"))
+            if rests.get("story") == signature([x["line"] for x in story["beats"]]):
+                for row in rests["bindings"]:
+                    shot = design["shots"][row["beat"]-1]
+                    actor = next((a for a in shot["actors"] if a["id"]==row["actor"]),None)
+                    prop = next((p for p in design["props"] if p["id"]==row["prop"]),None)
+                    if actor and prop and prop["place"]==shot["place"] and not actor.get("mount",{}).get("prop"):
+                        actor["support"] = {k:row[k] for k in ("prop","from_pose","to_pose")}
+                check_direction(design, story)
+        return story, design
     promised = continuity.claims(job, story)["beats"]
     direction_prompt += "\nRequired actions from the spoken clauses: "+json.dumps(promised)
     # Keep long stories within a single CLI response budget. Each block resumes independently.

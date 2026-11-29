@@ -141,6 +141,17 @@ def perform(a, look, asset, recipes, frames, fps, clock, sightline):
         def add(j, k, v):
             vals[j, k] = vals.get((j, k), 0) + v
 
+        support = a.get("support", {})
+        def posture(kind):
+            return blend(float(support.get("from_pose") == kind), float(support.get("to_pose") == kind), u)
+        if support.get("prop"):
+            crouched = posture("under")
+            seated = posture("seated")
+            add("head", "delta_rotation_euler.x", -radians(73) * crouched)
+            add("spine", "delta_rotation_euler.x", -radians(6) * crouched)
+            for side in (-1, 1):
+                add("leg"+str(side), "delta_rotation_euler.x", -radians(82)*seated)
+                add("knee"+str(side), "delta_rotation_euler.x", radians(88)*seated)
         add("spine", "delta_rotation_euler.y", 0.025 * sin(sec * 2.2 + phase))
         target = sightline(t)
         if target is not None:
@@ -505,10 +516,19 @@ CAMERA_OFFSETS = (
 
 def camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch):
     focus = camera["focus"]
-    locs = [
-        targets[i][0].evaluated_get(graph).matrix_world.translation + Vector((0, 0, targets[i][1]))
-        for i in focus
-    ]
+    locs = []
+    close_face = len(focus) == 1 and focus[0] in rigs and camera["size"] <= 2.3
+    for name in focus:
+        if name in rigs:
+            rig = rigs[name]
+            # World Z above the feet points into empty space when a performer lies down,
+            # ducks or leans out. Follow the actual animated face and sternum instead.
+            head = rig["head"].evaluated_get(graph).matrix_world @ Vector((0, -0.22, 0.22))
+            chest = rig["spine"].evaluated_get(graph).matrix_world @ Vector((0, -0.09, 0.33))
+            locs.append(head if close_face else chest.lerp(head, 0.45))
+        else:
+            root, height = targets[name]
+            locs.append(root.evaluated_get(graph).matrix_world.translation + Vector((0, 0, height)))
     grasp = camera.get("detail", {}).get("wrists", [])
     if grasp:
         locs = [locs[0]]
@@ -521,8 +541,6 @@ def camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch):
         normal = panel.to_quaternion() @ Vector((0, -1, 0))
         return aim + normal * camera["size"] * camera.get("panel_lens", 17) / 36, aim
     aim = sum(locs, Vector()) / len(locs)
-    if len(focus) == 1 and focus[0] in rigs and camera["size"] <= 2.3:
-        aim.z += 0.43 * looks[focus[0]]["height"]
     move = camera.get("move", "arc" if camera["drift"] else "follow")
     angle = radians(camera["angle"] + yaw + (camera["drift"] * (ease(v) - 0.5) if move == "arc" else 0))
     el = radians(camera["elevation"] + pitch)
@@ -591,6 +609,8 @@ def camera_clearance(scene, camera, f, end, targets, rigs, looks):
     options = CAMERA_OFFSETS[:3] if detail == "grasp" else CAMERA_OFFSETS
     if detail == "tether":
         options = (*options, (-82, 0), (82, 0), (-105, 8), (105, 8), (0, -12), (33, -10), (-33, -10))
+    if detail == "vanish":
+        options = (*options, (-86, 18), (86, 18), (-130, 24), (130, 24), (0, 44))
     scores = [0.025 * abs(yaw) + 0.03 * abs(pitch) for yaw, pitch in options]
     ticks = {round(f + (end - f) * k / 6) for k in range(7)}
     if detail == "tether":
@@ -673,7 +693,7 @@ def shoot(spec, plan):
     light = place.get("light", "daylight")
     if light != "daylight":
         sh.studio_light = "outdoor.sl" if light == "late_sun" else "studio.sl"
-        scene.view_settings.exposure = 0.48 if light == "late_sun" else -0.10
+        scene.view_settings.exposure = 0.48 if light == "late_sun" else 0.55
         sh.studiolight_rotate_z = 1.5 if light == "late_sun" else -0.85
     city(place)
     if not shot.get("physical", {}).get("boundaries"):
@@ -781,6 +801,15 @@ def shoot(spec, plan):
             cable.hide_render = not link["start"] <= t <= link["end"]
             for path in ("location", "rotation_euler", "scale", "hide_render"):
                 cable.keyframe_insert(data_path=path,frame=frame)
+    for name, fraction in shot.get("hidden_after", {}).items():
+        cut = max(2, 1 + round(fraction * (frames - 1)))
+        for child in rigs[name]["root"].children_recursive:
+            if child.type not in ("MESH", "FONT") or child.hide_render:
+                continue
+            child.hide_render = False
+            child.keyframe_insert(data_path="hide_render", frame=1)
+            child.hide_render = True
+            child.keyframe_insert(data_path="hide_render", frame=cut)
     for accent in shot.get("accents", []):
         frame = 1 + round(accent["at"] * (frames - 1))
         obj, height = targets[accent["focus"]]

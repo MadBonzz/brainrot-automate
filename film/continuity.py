@@ -42,7 +42,21 @@ def claims(job, story):
 
 def check_coverage(expected, shots):
     for row, shot in zip(expected, shots):
-        actions = sorted(shot.get("physical", {}).get("actions", []), key=lambda a: a["start"])
+        actions = list(shot.get("physical", {}).get("actions", []))
+        # A creature crawling from one host to the next follows a body attachment
+        # path. It does not use the cargo sockets on two stationary objects.
+        actors = {a["id"] for a in shot.get("actors", [])}
+        latest = {}
+        for event in sorted(shot.get("events", []), key=lambda e: e["start"]):
+            who, _, joint = event["anchor"].partition("@")
+            prior = latest.get(event["id"])
+            if (prior and who in actors and prior[0] != who and prior[0] in actors and
+                    joint in ("head", "spine") and prior[1] in ("head", "spine") and
+                    event["end"] > event["start"] and
+                    any(event["id"] in cam["focus"] for cam in shot.get("cameras", []))):
+                actions.append({"kind": "convey", "start": event["start"]})
+            latest[event["id"]] = (who, joint)
+        actions.sort(key=lambda a: a["start"])
         offset = 0
         for claim in row["claims"]:
             while offset < len(actions) and actions[offset]["kind"] != claim["kind"]:
