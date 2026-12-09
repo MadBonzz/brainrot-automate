@@ -1,6 +1,5 @@
 """Read moving reference footage at the story events used for comparison."""
 
-from pathlib import Path
 from film import continuity, planning, screening, visual_review
 from tools.compare_screening import matched_runs, model_reading, motion_strip, read
 

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import concurrent.futures
-import json
 import os
 import shutil
 import subprocess
@@ -19,7 +18,7 @@ from film import (
     render_queue,
     screening,
 )
-from movie import job_lock
+from film.storage import job_lock
 from tools.reference_inputs import read
 from tools.reference_pickup import reshoot
 
@@ -35,6 +34,7 @@ def link_or_copy(source, dest):
 
 
 def prepared_lines(job, story, plan, assets):
+    """Reconstruct timings only for old jobs without a saved screening timeline."""
     fps = plan["fps"]
     offset = 0
     lines = []
@@ -70,7 +70,7 @@ def prepared_lines(job, story, plan, assets):
         fps=fps,
         frames=offset,
         lines=lines,
-        accompaniment=dict(mood="wonder", effects=effects),
+        accompaniment=dict(effects=effects),
     )
 
 
@@ -98,7 +98,7 @@ def recover(job, quality, assets, queue=None):
         )
         working = output / "recovery" / key
         working.mkdir(parents=True, exist_ok=True)
-        manifest = prepared_lines(job, story, timeline, assets)
+        manifest = timeline.get("screening") or prepared_lines(job, story, timeline, assets)
         used = []
         new = []
         total = 0

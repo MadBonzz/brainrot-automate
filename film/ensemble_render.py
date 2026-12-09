@@ -11,7 +11,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 import animate as art
-from world_art import city, practical, chest_badge
+from world_art import city, practical, chest_badge, set_inscription
 from festival import street_life, practical_motion, contact_accent
 from shot_rhythm import performance_sample, camera_width
 from storage import copy_file
@@ -342,6 +342,9 @@ def place_props(spec, props, rigs, frames, assets):
             if owner not in rigs:
                 return offset, angle, True
             matrix = rigs[owner][joint].evaluated_get(graph).matrix_world
+            if p["kind"] == "paper" and joint.startswith("wrist"):
+                # The cuff pivot is inside the hand. Put the sheet in front of the fingers.
+                offset.y = min(offset.y, -0.24 - 0.03 * p["scale"])
             return matrix @ offset, angle + matrix.to_euler().z, False
 
         def leaves(state, frame):
@@ -362,7 +365,8 @@ def place_props(spec, props, rigs, frames, assets):
             f = 1 + round(e["start"] * (frames - 1))
             g = max(f + 1, 1 + round(e["end"] * (frames - 1)))
             keyed.update((f, g))
-            states.append((g, e["text"]))
+            if e["text"] != states[-1][1]:
+                states.append((g, e["text"]))
             leaves(old, f)
             leaves(e, g)
             old = e
@@ -418,18 +422,7 @@ def place_props(spec, props, rigs, frames, assets):
                 o = letters.copy()
                 o.data = letters.data.copy()
                 bpy.context.collection.objects.link(o)
-                o.data.body = body
-                o.data.size = min(letters.data.size, 2.4 / max(1, max(map(len, body.splitlines() or [""]))))
-                if body and letters.get("lettering_width"):
-                    bpy.context.view_layer.update()
-                    local_width = max(v[0] for v in o.bound_box) - min(v[0] for v in o.bound_box)
-                    if local_width > 0:
-                        o.data.size *= min(1, letters["lettering_width"] / local_width)
-                    if letters.get("lettering_height"):
-                        bpy.context.view_layer.update()
-                        local_height = max(v[1] for v in o.bound_box) - min(v[1] for v in o.bound_box)
-                        if local_height > 0:
-                            o.data.size *= min(1, letters["lettering_height"] / local_height)
+                set_inscription(o, body)
                 o["inscription"] = True
                 if letters.animation_data:
                     o.animation_data_clear()
@@ -539,10 +532,11 @@ def camera_pose(camera, targets, rigs, looks, graph, v, yaw, pitch):
         for endpoint in grasp:
             actor, joint = endpoint.split("@")
             locs.append(rigs[actor][joint].evaluated_get(graph).matrix_world.translation.copy())
-    if camera.get("detail", {}).get("kind") == "panel":
-        panel = targets[focus[0]][0].evaluated_get(graph).matrix_world
-        aim = panel @ Vector((0, -0.13, 0.79))
-        normal = panel.to_quaternion() @ Vector((0, -1, 0))
+    if camera.get("detail", {}).get("kind") in ("panel", "print"):
+        obj = targets[focus[0]][0]
+        panel = obj.evaluated_get(graph).matrix_world
+        aim = panel @ Vector(obj.get("print_center", (0, -0.13, 0.79)))
+        normal = camera.get("print_normal") or panel.to_quaternion() @ Vector((0, -1, 0))
         return aim + normal * camera["size"] * camera.get("panel_lens", 17) / 36, aim
     aim = sum(locs, Vector()) / len(locs)
     move = camera.get("move", "arc" if camera["drift"] else "follow")
@@ -590,15 +584,21 @@ def visible(scene, graph, origin, point, owner):
 
 def panel_lens(scene, camera, f, end, targets, rigs, looks):
     obj = targets[camera["focus"][0]][0]
-    for lens in (24, 17, 12, 8, 5):
+    samples = sorted({f, (f + end) // 2, end})
+    if "print_normal" in camera:
+        x, y, z = obj["print_center"]
+        w, h = obj["print_extent"]
+        points = [Vector((x + dx, y, z + dz)) for dx in (-w, 0, w) for dz in (-h, 0, h)]
+    else:
+        points = [Vector((x, -0.085, z)) for x in (-0.84, 0, 0.84) for z in (0.15, 0.82, 1.45)]
+    for lens in (34, 24, 17, 12, 8, 5):
         clear = True
-        for frame in sorted({f, (f + end) // 2, end}):
+        for frame in samples:
             scene.frame_set(frame)
             graph = bpy.context.evaluated_depsgraph_get()
             mat = obj.evaluated_get(graph).matrix_world
             origin, _ = camera_pose(dict(camera, panel_lens=lens), targets, rigs, looks, graph, 0, 0, 0)
-            points = [mat @ Vector((x, -0.085, z)) for x in (-0.84, 0, 0.84) for z in (0.15, 0.82, 1.45)]
-            if not all(visible(scene, graph, origin, p, obj) for p in points):
+            if not all(visible(scene, graph, origin, mat @ point, obj) for point in points):
                 clear = False
                 break
         if clear:
@@ -608,7 +608,7 @@ def panel_lens(scene, camera, f, end, targets, rigs, looks):
 
 def camera_clearance(scene, camera, f, end, targets, rigs, looks):
     detail = camera.get("detail", {}).get("kind")
-    if detail == "panel":
+    if detail in ("panel", "print"):
         return 0, 0
     options = CAMERA_OFFSETS[:3] if detail == "grasp" else CAMERA_OFFSETS
     if detail == "tether":
@@ -843,7 +843,23 @@ def shoot(spec, plan):
             scene.camera = cam
         lens.type = "PERSP"
         lens.sensor_fit = "HORIZONTAL"
-        if c.get("detail", {}).get("kind") == "panel":
+        # A close view of a printed prop must frame its face, even when the owner
+        # is also named. Hold the viewing direction through a turn to show the reveal.
+        printed = [k for k in c["focus"] if "print_center" in targets[k][0]]
+        if len(printed) == 1 and len(c["focus"]) <= 2 and c["size"] <= 3.2 and not c.get("detail"):
+            key = printed[0]
+            root = targets[key][0]
+            scene.frame_set(end)
+            graph = bpy.context.evaluated_depsgraph_get()
+            front = root.evaluated_get(graph).matrix_world.to_quaternion() @ Vector((0, -1, 0))
+            angle = radians(c["angle"])
+            if front.dot(Vector((sin(angle), -cos(angle), 0))) > 0.35 and any(
+                o.get("inscription") and o.data.body and not o.evaluated_get(graph).hide_render
+                for o in root.children
+            ):
+                c = dict(c, focus=[key], size=root["readable_width"], print_normal=front,
+                         detail={"kind": "print"}, move="follow")
+        if c.get("detail", {}).get("kind") in ("panel", "print"):
             c = dict(c, panel_lens=panel_lens(scene, c, f, end, targets, rigs, plan["looks"]))
             lens.clip_start = 0.012
         lens.lens = c.get("panel_lens",34)

@@ -1,9 +1,7 @@
 """Compare an encoded episode with a timestamped reference outline, including failed candidates."""
 
 import argparse
-import hashlib
 import json
-import math
 from pathlib import Path
 import subprocess
 import sys
@@ -13,31 +11,12 @@ sys.path.insert(0, str(ROOT))
 from film import continuity, planning, screening, visual_review
 
 
-def read(path):
-    return json.loads(path.read_text(encoding="utf8"))
+read = planning.read
 
 
 def model_reading(folder, stem, prompt, schema, images=(), validate=None):
-    key = continuity.signature(
-        [prompt, schema, [screening.movie_hash(p) for p in images]]
-    )
-    path = folder / f"{stem}-{key}.json"
-    if path.exists():
-        return read(path)
-    instruction = prompt
-    for attempt in range(3):
-        value = planning.generate(instruction, schema, folder, images=images)
-        try:
-            planning.check(value, schema)
-            if validate:
-                validate(value)
-        except ValueError as error:
-            if attempt == 2:
-                raise
-            instruction = prompt + "\nCorrect this validation error: " + str(error)
-            continue
-        visual_review.save(path, value)
-        return value
+    key = continuity.signature([prompt, schema, [screening.movie_hash(p) for p in images]])
+    return planning.stage(folder, f"{stem}-{key}", schema, prompt, validate, attempts=3, images=images)
 
 
 def motion_strip(movie, start, folder, name, mask_captions):

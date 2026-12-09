@@ -453,90 +453,66 @@ def reshoot(
 
 
 def cut_in(original, result, pickup, assets, output):
-    """Replace precisely one interval while preserving the original spoken track."""
-    if pickup["status"] != "supported":
-        raise ValueError("The replacement must pass its independent visual reading.")
-    if (
-        screening.movie_hash(original) != result["candidate_sha256"]
-        or screening.movie_hash(Path(pickup["clip"])) != pickup["pickup_sha256"]
-    ):
-        raise ValueError("The reviewed picture changed before the edit.")
+    """Splice one or more approved takes from the original in a single encode."""
+    takes = [pickup] if isinstance(pickup, dict) else sorted(pickup, key=lambda t: t["beat"])
+    if not takes or screening.movie_hash(original) != result["candidate_sha256"]:
+        raise ValueError("Supply approved takes and their original reviewed movie.")
     manifest = read(original.parent / "screening.json")
-    fps = manifest["fps"]
-    length = manifest["frames"]
-    first = round(pickup["start"] * fps)
-    last = round(pickup["end"] * fps)
+    fps, length = manifest["fps"], manifest["frames"]
     output.mkdir(parents=True, exist_ok=True)
     destination = output / "movie.mp4"
+    if destination.resolve() == original.resolve():
+        raise ValueError("The recut must have its own output folder.")
     stamp = output / "edit-receipt.json"
-    key = continuity.signature([result["candidate_sha256"], pickup])
-    if (
-        stamp.exists()
-        and destination.is_file()
-        and read(stamp).get("key") == key
-        and read(stamp).get("sha256") == screening.movie_hash(destination)
-    ):
-        return destination
-    if (original.parent / "lines.ass").is_file():
-        shutil.copyfile(original.parent / "lines.ass", output / "lines.ass")
-    parts = []
+    captions = original.parent / "lines.ass"
+    command = ["ffmpeg", "-v", "error", "-y", "-threads", "1", "-i", str(original.resolve())]
+    filters = []
     segments = []
-    if first:
-        parts.append(f"[0:v]trim=end_frame={first},setpts=PTS-STARTPTS[lead]")
-        segments.append("[lead]")
-    filters = f"[1:v]trim=end_frame={last-first},setpts=PTS-STARTPTS"
-    if (output / "lines.ass").is_file():
-        filters += f",setpts=PTS+{first/fps:.9f}/TB,ass=lines.ass,setpts=PTS-STARTPTS"
-    parts.append(filters + "[pickup]")
-    segments.append("[pickup]")
-    if last < length:
-        parts.append(f"[0:v]trim=start_frame={last},setpts=PTS-STARTPTS[tail]")
-        segments.append("[tail]")
-    parts.append("".join(segments) + f"concat=n={len(segments)}:v=1:a=0[out]")
+    cursor = 0
+
+    def segment(source, start, stop, offset=None):
+        label = f"[part{len(segments)}]"
+        chain = f"[{source}:v]trim=start_frame={start}:end_frame={stop},setpts=PTS-STARTPTS"
+        if offset is not None and captions.is_file():
+            chain += f",setpts=PTS+{offset/fps:.9f}/TB,ass=lines.ass,setpts=PTS-STARTPTS"
+        filters.append(chain + label)
+        segments.append(label)
+
+    for number, take in enumerate(takes, 1):
+        if take["status"] != "supported" or not 1 <= take["beat"] <= len(manifest["lines"]):
+            raise ValueError("Each replacement needs a supported reading for its own interval.")
+        line = manifest["lines"][take["beat"] - 1]
+        first, last = (round(line[k] * fps) for k in ("start", "end"))
+        if not cursor <= first < last <= length or any(take[k] != line[k] for k in ("start", "end")):
+            raise ValueError("Duplicate, overlapping or mistimed replacement.")
+        path = Path(take["clip"]).resolve()
+        if screening.movie_hash(path) != take["pickup_sha256"]:
+            raise ValueError("Reviewed replacement changed before editing.")
+        if first > cursor:
+            segment(0, cursor, first)
+        command.extend(["-threads", "1", "-i", str(path)])
+        segment(number, 0, last - first, first)
+        cursor = last
+    if cursor < length:
+        segment(0, cursor, length)
+    key = continuity.signature([result["candidate_sha256"], takes, manifest,
+                                screening.movie_hash(captions) if captions.is_file() else None])
+    if stamp.is_file() and destination.is_file():
+        receipt = read(stamp)
+        if receipt["key"] == key and receipt["sha256"] == screening.movie_hash(destination):
+            return destination
+    if captions.is_file():
+        shutil.copyfile(captions, output / "lines.ass")
+    else:
+        (output / "lines.ass").unlink(missing_ok=True)
+    filters.append("".join(segments) + f"concat=n={len(segments)}:v=1:a=0[out]")
     tmp = output / "edit.partial.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-threads",
-            "1",
-            "-i",
-            str(original.resolve()),
-            "-threads",
-            "1",
-            "-i",
-            pickup["clip"],
-            "-filter_complex_threads",
-            "2",
-            "-filter_complex",
-            ";".join(parts),
-            "-map",
-            "[out]",
-            "-map",
-            "0:a:0",
-            "-r",
-            str(fps),
-            "-c:v",
-            "libx264",
-            "-threads",
-            "2",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "16",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "copy",
-            "-movflags",
-            "+faststart",
-            str(tmp.resolve()),
-        ],
-        cwd=output,
-        check=True,
-    )
+    subprocess.run([
+        *command, "-filter_complex_threads", "2", "-filter_complex", ";".join(filters),
+        "-map", "[out]", "-map", "0:a:0", "-r", str(fps), "-c:v", "libx264",
+        "-threads", "2", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+        "-c:a", "copy", "-movflags", "+faststart", str(tmp.resolve()),
+    ], cwd=output, check=True)
     stream, _ = ensemble_review.video_info(original, "ffprobe")
     if not ensemble_review.correct_clip(
         tmp, "ffprobe", stream["width"], stream["height"], fps, length
@@ -575,63 +551,103 @@ def cut_in(original, result, pickup, assets, output):
     return destination
 
 
+def picture_changed(original, recut, take):
+    """Ignore small encoding differences and changes outside the edited interval."""
+    def sample(movie):
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-threads", "1", "-ss", str(take["start"]),
+            "-i", str(movie), "-t", str(take["end"] - take["start"]), "-an",
+            "-vf", "fps=8,scale=90:160:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+        ])
+
+    old, new = sample(original), sample(recut)
+    if not old or len(old) != len(new):
+        return False
+    # Require at least 0.5% of a sampled frame to differ by over 12 luma levels.
+    size = 90 * 160
+    for start in range(0, len(old), size):
+        pixels = zip(old[start:start + size], new[start:start + size])
+        if sum(abs(a - b) > 12 for a, b in pixels) >= size // 200:
+            return True
+    return False
+
+
 def revise(job, original, comparison, assets, reference, clock, rounds=2):
-    """Reblock a failed interval and retain the cut only after a full encoded comparison."""
+    """Retry each unresolved line and preserve approved edits across rounds."""
     from tools.compare_screening import compare
 
-    if rounds < 1 or all(row["status"] == "supported" for row in comparison["lines"]):
+    pending = {i for i, row in enumerate(comparison["lines"]) if row["status"] != "supported"}
+    if not pending or rounds < 1:
         return original, comparison
-    if (
-        not (original.parent / "timeline.json").is_file()
-        or not (original.parent / "screening.json").is_file()
-    ):
+    if not all((original.parent / name).is_file() for name in ("timeline.json", "screening.json")):
         return original, comparison
-    history = []
-    kept = original, comparison
-    previous = None
-    baseline = sum(row["status"] == "supported" for row in comparison["lines"])
+    kept, verdict = original, comparison
+    accepted, previous, history = {}, {}, []
+    log = original.parent / "pickup-history.json"
+
+    def checkpoint():
+        p.save(log, dict(original_sha256=comparison["candidate_sha256"],
+                         selected_sha256=verdict["candidate_sha256"], attempts=history,
+                         accepted=[i + 1 for i in sorted(accepted)],
+                         unresolved=[i + 1 for i in sorted(pending)]))
+
     for attempt in range(rounds):
-        pickup = reshoot(
-            job,
-            original,
-            comparison,
-            assets,
-            previous["beat"] - 1 if previous else None,
-            previous_take=previous,
-        )
-        if pickup is None:
-            break
-        entry = dict(pickup)
-        history.append(entry)
-        previous = pickup
-        if pickup["status"] == "supported":
-            out = original.parent / ("recut-" + pickup["pickup_sha256"][:12])
-            movie = cut_in(original, comparison, pickup, assets, out)
-            reviewed = compare(
-                movie, job / "source/source.json", reference, assets=assets, clock=clock
-            )
-            line = reviewed["lines"][pickup["beat"] - 1]
-            entry["recut_sha256"] = reviewed["candidate_sha256"]
-            entry["in_context"] = line
-            supported = sum(row["status"] == "supported" for row in reviewed["lines"])
-            entry["accepted"] = line["status"] == "supported" and supported > baseline
-            if entry["accepted"]:
-                kept = movie, reviewed
+        proposed = {}
+        for i in sorted(pending):
+            print(f"Filming line {i + 1}, attempt {attempt + 1}/{rounds}", flush=True)
+            try:
+                take = reshoot(job, original, comparison, assets, index=i, previous_take=previous.get(i))
+            except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
+                history.append(dict(beat=i + 1, error=str(error), accepted=False))
+            else:
+                previous[i] = take
+                history.append(dict(take, accepted=False))
+                if take["status"] == "supported":
+                    proposed[i] = history[-1]
+            checkpoint()
+
+        # Always reconstruct from the original to avoid accumulating compression loss.
+        # Drop takes that fail in context, then screen the remaining edit again.
+        while proposed:
+            edits = {**accepted, **{i: previous[i] for i in proposed}}
+            takes = [edits[i] for i in sorted(edits)]
+            output = original.parent / ("recut-" + continuity.signature(takes))
+            movie = cut_in(original, comparison, takes, assets, output)
+            reviewed = compare(movie, job / "source/source.json", reference, assets=assets, clock=clock)
+            lines = reviewed["lines"]
+            if [row["id"] for row in lines] != [row["id"] for row in comparison["lines"]]:
+                raise ValueError("The recut changed the narration intervals.")
+            removed = []
+            for i, entry in proposed.items():
+                changed = picture_changed(original, movie, entry)
+                entry.update(in_context=lines[i], changed=changed, recut_sha256=reviewed["candidate_sha256"])
+                if lines[i]["status"] != "supported" or not changed:
+                    reason = lines[i]["reason"] if changed else "The encoded images did not materially change."
+                    previous[i] = dict(previous[i], reason=reason)
+                    removed.append(i)
+            if removed:
+                for i in removed:
+                    del proposed[i]
+                continue
+            # A fresh reading can flip labels on untouched footage. Never credit those
+            # upgrades, and keep the previous edit if a previously clear line regresses.
+            if any(row["status"] == "supported" and lines[i]["status"] != "supported"
+                   for i, row in enumerate(verdict["lines"])):
                 break
-            previous = dict(
-                pickup,
-                reason=line["reason"]
-                + " Check the action against its neighboring shots and actual caption position.",
-            )
-    p.save(
-        original.parent / "pickup-history.json",
-        dict(
-            original_sha256=comparison["candidate_sha256"],
-            selected_sha256=kept[1]["candidate_sha256"],
-            attempts=history,
-        ),
-    )
-    return kept
+            for i, entry in proposed.items():
+                entry["accepted"] = True
+                pending.remove(i)
+            accepted = edits
+            stable = [line if i in accepted else comparison["lines"][i] for i, line in enumerate(lines)]
+            verdict = dict(reviewed, lines=stable)
+            if pending:
+                verdict["verdict"] = "needs_revision"
+            kept = movie
+            break
+        checkpoint()
+        if not pending:
+            break
+    return kept, verdict
 
 
 if __name__ == "__main__":

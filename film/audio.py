@@ -1,4 +1,4 @@
-"""Local narration, pacing, captions, and a procedurally synthesized score."""
+"""Local narration, pacing, captions, and environmental sound effects."""
 from array import array
 import base64
 import hashlib
@@ -170,20 +170,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 f.write(f'Dialogue: 0,{stamp(a)},{stamp(b)},{label},,0,0,0,,{t}\n')
 
 def effect(name):
-    if name in ('brass','honk','clatter'):
-        # A failed pickup and a clean answer, or short diegetic punctuation.
-        seq={'brass':[(0,.31,392),(.32,.15,294),(.65,.60,494),(1.25,.48,587)],
-             'honk':[(0,.17,310),(.21,.21,255)],'clatter':[(0,.16,640),(.13,.22,465),(.35,.18,315)]}[name]
-        out=array('h',[0])*round((max(t+d for t,d,f in seq)+.06)*RATE)
-        for t,d,f in seq:
-            for k in range(int(d*RATE)):
-                s=k/RATE;phase=2*math.pi*f*s
-                env=min(1,s/.028,(d-s)/.07)
-                v=sum(math.sin(phase*h)/h for h in (1,2,3,5))
-                if name=='clatter': v=math.sin(phase)+.65*math.sin(phase*2.68);env*=math.exp(-14*s)
-                q=round(t*RATE)+k;out[q]+=round(3000*env*v)
-        return out
-    length = {'knock':.23, 'bell':1.35, 'static':.28, 'click':.09, 'rumble':.85}[name]
+    # Old plans can request an instrumental flourish. Keep the cue silent.
+    if name == "brass":
+        return array("h")
+    length = {"knock": .23, "bell": 1.35, "static": .28, "click": .09,
+              "rumble": .85, "honk": .32, "clatter": .47}[name]
     rng = random.Random(16)
     out = array('h')
     for i in range(round(RATE*length)):
@@ -191,6 +182,11 @@ def effect(name):
         r = rng.uniform(-1, 1)
         if name == 'knock':
             v = (math.sin(2*math.pi*140*t)+.3*r)*math.exp(-26*t)
+        elif name == "clatter":
+            # A dropped object bounces with progressively shorter gaps.
+            v = r * sum(math.exp(-52 * (t - at)) for at in (0, .19, .30, .36) if t >= at)
+        elif name == "honk":
+            v = math.tanh(3 * math.sin(2 * math.pi * 295 * t)) * min(1, t * 70, (length - t) * 25)
         elif name == 'bell':
             v = (math.sin(2*math.pi*784*t)+.3*math.sin(2*math.pi*1480*t))*math.exp(-3.6*t)
         elif name == 'click':
@@ -201,15 +197,6 @@ def effect(name):
             v = r*math.sin(math.pi*t/length)**2
         out.append(round(5800*v))
     return out
-
-def music_bed(mood):
-    notes = {'quiet':(130.81, 196, 261.63), 'wonder':(146.83, 220, 369.99), 'suspense':(110, 164.81, 233.08)}[mood]
-    count = RATE*4
-    # Whole cycles in four seconds keep the loop continuous at the splice.
-    cycles = [round(hz*4) for hz in notes]
-    table = [math.sin(i*math.tau/4096) for i in range(4096)]
-    return array('h', (round(235*sum(table[(i*n*4096//count)%4096] for n in cycles)) for i in range(count)))
-
 
 def saved_sound(directory, name, make):
     if directory is None:
@@ -225,13 +212,9 @@ def saved_sound(directory, name, make):
     return read_wave(path)
 
 
-def soundtrack(path, dialogue, effects, mood, assets=None):
-    output = array('h')
-    length = len(dialogue)
-    bed = saved_sound(assets/'music' if assets else None, mood, music_bed)
-    for i, v in enumerate(dialogue):
-        fade = min(1, i/(RATE*.4), (length-i)/(RATE*.65))
-        output.append(max(-32760, min(32760, round(v*.91+bed[i%len(bed)]*fade))))
+def soundtrack(path, dialogue, effects, assets=None):
+    output = array("h", (round(v * 0.91) for v in dialogue))
+    length = len(output)
     clips = {}
     for time, name in effects:
         if name not in clips:

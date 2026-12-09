@@ -209,7 +209,7 @@ def compile_shot(shot, heights, props, before):
                 and (
                     not target.strip()
                     or state["text"] == target
-                    or props[subject]["kind"] not in ("board", "signal", "skytype", "parcel", "elevator")
+                    or props[subject]["kind"] not in ("board", "scoreboard", "paper", "signal", "skytype", "parcel", "elevator")
                 )
             ):
                 raise ValueError(

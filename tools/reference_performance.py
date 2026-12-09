@@ -1,12 +1,12 @@
 """Build a reusable cast and shoot the observed story through the native ensemble renderer."""
 
+from collections import defaultdict
+from copy import deepcopy
 import json
-from pathlib import Path
 from film import planning as p, ensemble as E, continuity, wardrobe, supports
 from tools.reference_inputs import read as raw, generate as call
 
 save = p.save
-from copy import deepcopy
 
 S, N, A, O = p.S, p.N, p.arr, p.obj
 ECAST = O(
@@ -235,7 +235,6 @@ def compile_shot(b, x):
     return shot
 
 
-from collections import defaultdict
 
 
 def typed(values):
@@ -314,6 +313,7 @@ def shoot_one(b, index, world, s, d, original, pictures=()):
         "Keep people at least 1.25 units apart and avoid walking through props. "
         "Use empty look_at when there is no present target. For a sitter, line up hips and seat; for lying down, feet are the pivot. "
         "Camera focus ids must be present; first cut at 0. Size is visible world width 1.2–9. Angle is yaw degrees, elevation degrees, start increasing. "
+        "Give printed clues a dedicated close-up once the correct face is exposed. Supply the lettering in text. "
         "Choose follow for moving evidence. Match events to the actual words. For handoff: wrist-anchor the prop to giver first with an event, then one typed handoff cue, "
         "two close people (1.2–1.5 units) within reach when it changes hands. For display choose a video_display practical and name target cast; "
         "append inscribe only literal new text on supported boards; vanish target empty; tether must move the actor toward a distinct destination. "
@@ -356,10 +356,8 @@ def shoot_one(b, index, world, s, d, original, pictures=()):
         save(path, build(x))
 
 
-def finalize(b, r):
+def finalize(b, r, s, d, beats):
     work = b / "performance"
-    w = raw(b / "world.json")
-    s, d, beats = materialize(b, r)
     parts = [raw(work / f"{j+1:03}.json") for j in range(len(beats))]
     display = {}
     for q in parts:
@@ -487,4 +485,4 @@ def direct_reference(job, row, reference=None, clock=None):
             shot_reference(outline, ids, movement),
             [f for f in pictures if f.exists()],
         )
-    finalize(job, row)
+    finalize(job, row, s, d, beats)

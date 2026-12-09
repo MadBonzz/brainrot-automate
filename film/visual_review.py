@@ -6,7 +6,6 @@ import math
 import re
 from pathlib import Path
 import subprocess
-import tempfile
 
 from . import planning, screening, continuity
 
@@ -106,10 +105,7 @@ def sheet(movie, line, folder, ffmpeg, captions=True):
     return image
 
 
-def save(path, data):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=path.parent, delete=False) as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    Path(f.name).replace(path)
+save = planning.save
 
 
 def review(movie, ffmpeg="ffmpeg", frames_only=False):
@@ -133,8 +129,7 @@ def review(movie, ffmpeg="ffmpeg", frames_only=False):
         receipt = folder / "observation.json"
         cached = json.loads(receipt.read_text(encoding="utf8")) if receipt.exists() else {}
         if cached.get("key") != key:
-            value = planning.generate(OBSERVE, OBSERVATION, folder, images=[image])
-            planning.check(value, OBSERVATION)
+            value = planning.stage(folder, None, OBSERVATION, OBSERVE, images=[image])
             cached = {"key": key, **value}
             save(receipt, cached)
         readings.append({
@@ -158,8 +153,7 @@ def review(movie, ffmpeg="ffmpeg", frames_only=False):
         "the line is partly supported. For internal thoughts, establish their narrative context. "
         " Aim for a continuous, comprehensible film.\n" + json.dumps(readings)
     )
-    verdict = planning.generate(prompt, ASSESS, root)
-    planning.check(verdict, ASSESS)
+    verdict = planning.stage(root, None, ASSESS, prompt)
     if [row["id"] for row in verdict["lines"]] != [row["id"] for row in readings]:
         raise ValueError("The reviewer omitted, duplicated or reordered a line.")
     for line, row in zip(readings, verdict["lines"]):
@@ -178,7 +172,15 @@ def review(movie, ffmpeg="ffmpeg", frames_only=False):
 
 
 class RevisionNeeded(ValueError):
-    """A completed screening found a story or staging defect."""
+    """Keep each failed clause attached to its original spoken line."""
+
+    def __init__(self, message, review=None):
+        super().__init__(message)
+        self.review = review
+        self.failed = [
+            row for row in (review or {}).get("lines", [])
+            if row["status"] != "supported" or any(c["status"] != "supported" for c in row["clauses"])
+        ]
 
 
 def require_release(movie, ffmpeg="ffmpeg", assets=None):
@@ -205,13 +207,9 @@ def require_release(movie, ffmpeg="ffmpeg", assets=None):
     save(movie.parent / "audio-checks.json", dict(sha256=screening.movie_hash(candidate), dialogue=recording))
     path = review(candidate, ffmpeg)
     verdict = json.loads(path.read_text(encoding="utf8"))
-    failed = [
-        r["id"]
-        for r in verdict["lines"]
-        if r["status"] != "supported" or any(c["status"] != "supported" for c in r["clauses"])
-    ]
-    if failed or verdict["story_issues"] or verdict["priority_fixes"]:
-        raise RevisionNeeded(f"Review needs revision at {failed}. See {path}. Candidate: {candidate}")
+    issue = RevisionNeeded(f"Review needs revision. See {path}. Candidate: {candidate}", verdict)
+    if issue.failed or verdict["story_issues"] or verdict["priority_fixes"]:
+        raise issue
     if screening.movie_hash(candidate) != verdict["sha256"]:
         raise ValueError("Candidate changed before promotion.")
     published = candidate.with_name("movie.mp4")

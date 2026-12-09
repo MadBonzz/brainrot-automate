@@ -1,6 +1,7 @@
 """Repair a rejected generated setup using the actual Blender finding and its neighboring shots."""
 
 import json
+import re
 from pathlib import Path
 
 from . import continuity, ensemble, ensemble_movie, planning, screening
@@ -135,6 +136,25 @@ def reachable_handoff(design, index):
     return trial if trial != design else None
 
 
+def repair_review(job, story, design, failed):
+    """Collect all failed clauses for each setup, including any spoken pickup."""
+    problems = {}
+    for row in failed:
+        match = re.fullmatch(r"beat-(\d+)(?:-pickup)?", row["id"])
+        if not match or not 1 <= int(match[1]) <= len(design["shots"]):
+            raise ValueError(f"Unknown screening line {row['id']}")
+        problems.setdefault(int(match[1]) - 1, []).append(row)
+    errors = []
+    for index, notes in problems.items():
+        try:
+            design = repair(job, story, design, index, json.dumps(notes, ensure_ascii=False))
+        except ValueError as exc:
+            errors.append(f"Beat {index + 1}: {exc}")
+    if errors:
+        raise ValueError("Unresolved staging errors\n" + "\n".join(errors))
+    return design
+
+
 def repair(job, story, design, index, reason):
     claims = continuity.claims(job, story)["beats"]
     from copy import deepcopy
@@ -172,6 +192,7 @@ def repair(job, story, design, index, reason):
         lift=p.arr(p.N),
         pitch=p.arr(p.N),
         look_at=enum(["", *cast, *names]),
+        cues=p.arr(ensemble.CUE),
     )
     event = p.obj(
         id=enum(names or [""]),
@@ -210,7 +231,7 @@ def repair(job, story, design, index, reason):
         following=design["shots"][index + 1 : index + 2],
     )
     prompt = (
-        "The already-rendered setup failed a real geometry check. Give a minimal, filmable correction. "
+        "The already-rendered setup failed the visual or geometry review. Give a minimal, filmable correction. "
         "Retain the evidence for the actual spoken words. A disappearance may target a present person "
         "as well as a local object. Film the person leaving or disappearing, not their blanket. "
         "An uncaused disappearance may have an empty actor. Use a tether only when the words or "
@@ -249,7 +270,6 @@ def repair(job, story, design, index, reason):
                         facing=0,
                         end_facing=0,
                         mood="calm",
-                        cues=[],
                     )
                 )
         shot["events"] = result["events"]

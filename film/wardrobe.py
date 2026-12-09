@@ -2,7 +2,6 @@
 
 import json
 import math
-import re
 from . import planning as p
 
 JOINTS = "head spine arm1 arm-1 elbow1 elbow-1 wrist1 wrist-1 leg1 leg-1 knee1 knee-1"

@@ -436,6 +436,26 @@ def tree(x, y, s):
         )
 
 
+def set_inscription(letters, text):
+    """Fit a literal inscription inside its local surface before any camera projection."""
+    letters["literal"] = text
+    body = text.replace(" / ", "\n") if letters.get("rows") else text
+    letters.data.body = body
+    if not body:
+        return
+    if not letters.get("lettering_width"):
+        letters.data.size = min(letters.data.size, 2.4 / max(1, max(map(len, body.splitlines()))))
+        return
+    bpy.context.view_layer.update()
+    corners = letters.bound_box
+    scale = 1.0
+    for axis, key in enumerate(("lettering_width", "lettering_height")):
+        span = max(v[axis] for v in corners) - min(v[axis] for v in corners)
+        if key in letters and span > 0:
+            scale = min(scale, letters[key] / span)
+    letters.data.size *= scale
+
+
 def practical(spec):
     root = empty(spec["id"], spec["at"])
     kind, col = spec["kind"], spec["color"]
@@ -449,6 +469,12 @@ def practical(spec):
 
     if kind in KINDS:
         center = build(kind, b, col)
+        if kind == "paper":
+            lettering = label("", (0, -0.038, 0.41), 0.19, "navy", root)
+            lettering["lettering_width"] = 0.64
+            lettering["lettering_height"] = 0.67
+            root["readable_width"] = 0.91 * spec["scale"]
+            center = 0.41
         if kind == "bed":
             rise = spec.get("platform_rise", 0)
             for child in root.children:
@@ -471,29 +497,12 @@ def practical(spec):
         b((0, 0, 1.52), (2.43, 0.25, 2.96), "navy")
         for side in (-1, 1):
             b((side * 1.22, -0.06, 1.51), (0.075, 0.23, 3.03), "gold")
-        label("COIN RANKING", (0, -0.151, 2.75), 0.22, "gold", root)
-        last = spec["text"].upper()
-        places = [
-            ("1. ROOK", "126"),
-            ("2. MAY", "98"),
-            ("3. OTIS", "84"),
-            ("4. JUNE", "73"),
-            ("5. ELI", "0"),
-        ]
-        if "FIRST" in last or "LAST ROOK" in last:
-            places[0], places[-1] = ("1. ELI", "133"), ("5. ROOK", "0")
-        if "--" in last:
-            places[0], places[-1] = ("1. ELI", "133"), ("5. ---", "---")
-        for i, (name, score) in enumerate(places):
-            z = 2.33 - i * 0.38
-            b(
-                (0, -0.15, z),
-                (2.20, 0.05, 0.32),
-                "724251" if i == 4 else "344963" if i % 2 == 0 else "2A3A50",
-            )
-            label(name, (-0.47, -0.19, z), 0.17, "ivory", root)
-            label(score, (0.79, -0.19, z), 0.17, "gold", root)
-        lettering = label("", (0, -0.18, 0.28), 0.17, "gold", root)
+        for z in (0.18, 2.86):
+            b((0, -0.14, z), (2.32, 0.04, 0.055), "gold")
+        lettering = label("", (0, -0.16, 1.52), 0.56, "ivory", root)
+        lettering["lettering_width"] = 2.13
+        lettering["lettering_height"] = 2.42
+        lettering["rows"] = True
         center = 1.52
         root["readable_width"] = 2.65 * spec["scale"]
     elif kind == "skytype":
@@ -513,6 +522,8 @@ def practical(spec):
         for x in (-0.96, 0.96):
             b((x, -0.14, 0.99), (0.05, 0.04, 0.80), "gold")
         lettering = label("", (0, -0.15, 0.99), 0.35, "ivory", root)
+        lettering["lettering_width"] = 1.80
+        lettering["lettering_height"] = 0.84
         center = 0.99
     elif kind == "ring_boundary":
         # Thin painted strip of constant width, independent of the old torus cross section.
@@ -700,5 +711,8 @@ def practical(spec):
                 sh,
                 tuple(a * pi / 180 for a in q["rotation"]),
             )
+    if lettering and kind in ("paper", "scoreboard", "signal", "board"):
+        root["print_center"] = list(lettering.location)
+        root["print_extent"] = [lettering["lettering_width"] / 2, lettering["lettering_height"] / 2]
     root.scale = [spec["scale"]] * 3
     return root, lettering, center * spec["scale"]

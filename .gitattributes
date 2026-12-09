@@ -1,0 +1,9 @@
+# Keep development material in a full checkout. Export the agent and its reference runner.
+.gitattributes export-ignore
+.gitignore export-ignore
+docs export-ignore
+example/bell-bay export-ignore
+example/floor-ten export-ignore
+tests/test_*.py export-ignore
+tools/check_*.py export-ignore
+tools/review_*.py export-ignore

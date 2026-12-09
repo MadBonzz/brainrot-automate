@@ -5,7 +5,6 @@ from copy import deepcopy
 import hashlib
 import json
 import subprocess
-import time
 from pathlib import Path
 from . import assets, audio, planning, storage, ensemble_review, ensemble, grading, vistas, character_props, blocking, portrait, staging, supports, render_queue
 
@@ -459,7 +458,15 @@ def render(
                 shared=str(shared),
             )
         )
+    manifest = dict(
+        title=story["title"],
+        fps=fps,
+        frames=offset,
+        lines=review_lines,
+        accompaniment=dict(effects=effects),
+    )
     plan = dict(
+        screening=manifest,
         stage_version=stage_version,
         width=w,
         height=h,
@@ -479,33 +486,18 @@ def render(
         planning.save(dst / "blocking-review.json", ensemble_review.directing_stats(plan))
         return render_storyboard(dst, plan, command, ffmpeg)
     audio.make_captions(dst / "lines.ass", captions, introductions, caption_style)
-    audio.soundtrack(dst / "mix.wav", speech, effects, "wonder", root)
+    audio.soundtrack(dst / "mix.wav", speech, effects, root)
     if prepare_only:
         return dst / "timeline.json"
-    cached = sum(Path(s["clip"]).is_file() for s in shots)
+    clips = [Path(s["clip"]) for s in shots]
+    cached = sum(clip.is_file() for clip in clips)
     print(
         f"{len(shots)} setups, {sum(len(s['shot']['cameras']) for s in shots)} camera shots, {offset} frames. {cached} setups cached.",
         flush=True,
     )
     if cached < len(shots):
-        with render_queue.slot(root), (dst / "blender.log").open("w") as log:
-            proc = subprocess.Popen(
-                [*command, str(dst / "timeline.json")], stdout=log, stderr=subprocess.STDOUT
-            )
-            try:
-                done = cached
-                while proc.poll() is None:
-                    completed = sum(Path(s["clip"]).is_file() for s in shots)
-                    if completed != done:
-                        print(f"  Rendered setups {completed}/{len(shots)}", flush=True)
-                        done = completed
-                    time.sleep(1)
-            except BaseException:
-                proc.terminate()
-                proc.wait()
-                raise
-            if proc.returncode:
-                raise RuntimeError(f"Blender stopped. See {dst / 'blender.log'}.")
+        with render_queue.slot(root):
+            render_queue.render_timeline(dst, command, clips)
     edit = vistas.apply(plan, dst, root, blender, ffmpeg, ffprobe)
     (dst / "clips.txt").write_text(
         "\n".join("file " + Path(s["clip"]).relative_to(dst).as_posix() for s in edit["shots"]) + "\n"
@@ -523,13 +515,6 @@ def render(
     (dst / "movie.partial.mp4").replace(dst / "movie.mp4")
     from .screening import review_page
 
-    manifest = dict(
-        title=story["title"],
-        fps=fps,
-        frames=offset,
-        lines=review_lines,
-        accompaniment=dict(mood="wonder", effects=effects),
-    )
     planning.save(dst/"screening.json", manifest)
     review_page(dst/"movie.mp4", manifest)
     print(f"Encoded: {dst / 'movie.mp4'} ({offset / fps:.2f}s)", flush=True)

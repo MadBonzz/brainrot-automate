@@ -1,33 +1,35 @@
 """Read complete timed speech and either decoded source footage or its official storyboard."""
 
-import hashlib
 import json
-from pathlib import Path
+import math
 import subprocess
 from film import continuity, planning as p, screening
 
 
-def read(path):
-    return json.loads(path.read_text(encoding="utf8"))
+read = p.read
 
 
 def generate(prompt, schema, folder, images=(), validator=None):
-    for attempt in range(4):
-        value = p.generate(prompt, schema, folder, images)
-        try:
-            p.check(value, schema)
-            if validator:
-                validator(value)
-            return value
-        except ValueError as error:
-            if attempt == 3:
-                raise
-            prompt += "\nRevise the output to correct this error: " + str(error)
+    return p.stage(folder, None, schema, prompt, validator, attempts=4, images=images)
+
+
+def dense_observations(movie, target, length):
+    from film import visual_review
+
+    windows = []
+    for start in range(0, math.ceil(length), 6):
+        end = min(start + 6, length)
+        folder = target / f"ref-{start:03}"
+        folder.mkdir(exist_ok=True)
+        image = visual_review.sheet(movie, dict(start=start, end=end), folder, "ffmpeg")
+        key = continuity.signature([screening.movie_hash(image), visual_review.OBSERVE])
+        notes = p.stage(folder, key, visual_review.OBSERVATION, visual_review.OBSERVE, images=[image])
+        windows.append(dict(start=start, end=end, **notes))
+    return windows
 
 
 def pages(target, seconds, movie=None, board_dir=None):
     from PIL import Image, ImageDraw
-    import math
 
     size = (112, 196)
     if movie:
@@ -90,7 +92,7 @@ def pages(target, seconds, movie=None, board_dir=None):
     return output
 
 
-def reference_outline(row, sources, job):
+def reference_outline(row, sources, job, dense=False):
     key = row["id"]
     source_dir = sources / key
     mp4 = sources / (key + ".mp4")
@@ -129,9 +131,12 @@ def reference_outline(row, sources, job):
     if not 12 <= length <= 180:
         raise ValueError("The episode supports 12–180 seconds.")
     evidence = source_dir / "all.jpg" if (source_dir / "all.jpg").is_file() else movie
-    key = continuity.signature(
-        [screening.movie_hash(evidence), transcript, row, length]
-    )
+    if not evidence or (dense and not movie):
+        raise ValueError("This mode requires a reference movie and its transcript.")
+    inputs = [screening.movie_hash(evidence), transcript, row, length]
+    if dense:
+        inputs.append(("dense", screening.movie_hash(movie)))
+    key = continuity.signature(inputs)
     path = target / "source.json"
     if path.exists() and read(path).get("input_digest") == key:
         return path
@@ -150,6 +155,8 @@ def reference_outline(row, sources, job):
         target,
         pics,
     )
+    if dense:
+        note["windows"] = dense_observations(movie, target, length)
     schema = p.obj(
         lead=p.S,
         cast=p.arr(p.S),
