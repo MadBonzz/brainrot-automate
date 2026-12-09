@@ -1,13 +1,12 @@
 """Resolve the reusable assets used by an episode and build only missing files."""
-from contextlib import contextmanager
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 
 from .planning import save
+from .storage import file_lock
 from .props import geometry as prop_geometry
 
 
@@ -20,21 +19,8 @@ def character_id(value):
     return name
 
 
-@contextmanager
 def creation_lock(directory):
-    # Serialize first creation only. The OS releases the lock if the process exits.
-    with (directory/'.asset-lock').open('a+b') as lock:
-        if lock.seek(0, 2) == 0:
-            lock.write(b'0')
-            lock.flush()
-        lock.seek(0)
-        if os.name == 'nt':
-            import msvcrt
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+    return file_lock(directory / ".asset-lock", wait=True)
 
 
 def digest(value):

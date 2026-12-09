@@ -89,12 +89,12 @@ def check(scene, shot, targets, rigs, visible):
             elif kind in ("inscribe", "append"):
                 letters = [o for o in pieces if o.type == "FONT" and o.get("inscription") and o.data.body]
                 if fraction < 0.4:
-                    prior_labels = [o.data.body for o in letters]
+                    prior_labels = [o["literal"] for o in letters]
                 if kind == "append" and fraction > 0.55:
                     expected = "\n".join([*prior_labels, action["target"]])
                 else:
                     expected = action["target"]
-                if fraction > 0.55 and not any(o.data.body == expected for o in letters):
+                if fraction > 0.55 and not any(o["literal"] == expected for o in letters):
                     raise ValueError("The new inscription is missing from the visible panel.")
                 if fraction < 0.4 and not letters:
                     if not readable(scene, cam, graph, prop, point, visible):

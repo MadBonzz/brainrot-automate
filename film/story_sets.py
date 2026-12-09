@@ -1,7 +1,7 @@
 """Modular locations for enclosed and open-air narrative coverage."""
 
 from math import pi
-from animate import part, label
+from animate import part
 
 KITS = "bedroom vault classroom market aisle lockup belfry canyon grove dreamcourt rooftops corridor skyport undercity meadow duskfield".split()
 

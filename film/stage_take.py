@@ -14,7 +14,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 import animate as art
-from world_art import city, practical, chest_badge
+from world_art import city, practical, chest_badge, set_inscription
 
 
 def radians(values):
@@ -80,8 +80,10 @@ def make_scene(plan, shot):
                 if all(axis > .00001 for axis in span):
                     obj.data.size *= min(limit / measured for limit, measured in zip(part["font_bounds"], span))
         elif kind == "practical":
-            obj, _, _ = practical(dict(id=name, at=pos, kind=part["model"], color=part["color"],
+            obj, letters, _ = practical(dict(id=name, at=pos, kind=part["model"], color=part["color"],
                                        text=part.get("text",""), parts=[], scale=scale[0]))
+            if letters:
+                set_inscription(letters, part.get("text", ""))
             if part.get("solid_performer") or part["model"] in ("mannequin", "stalker", "shadowman"):
                 bodies[name] = (obj,scale[0])
         else:

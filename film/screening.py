@@ -56,7 +56,7 @@ def dialogue_check(movie, lines, ffmpeg, assets, accompaniment=None, samples=Non
         with tempfile.TemporaryDirectory(dir=movie.parent) as tmp:
             path = Path(tmp) / "backing.wav"
             audio.soundtrack(
-                path, array("h", [0]) * samples, accompaniment["effects"], accompaniment["mood"], assets
+                path, array("h", [0]) * samples, accompaniment["effects"], assets
             )
             backing = audio.read_wave(path)
     rows = []

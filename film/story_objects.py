@@ -444,8 +444,8 @@ def build(kind, b, color):
                 box(s * 0.20, 0, 0.25, 0.48, 1.02, 0.042, "ivory", tilt=(0.12, s * 0.28, s * 0.28))
         elif kind == "paper":
             box(0, 0, 0.41, 0.72, 0.06, 0.83, "cream")
-            for i in range(4):
-                box(0, -0.045, 0.66 - i * 0.14, 0.49 - i * 0.05, 0.02, 0.035, color)
+            for z in (0.045, 0.775):
+                box(0, -0.031, z, 0.64, 0.003, 0.025, color)
         elif kind == "shears":
             for s in (-1, 1):
                 box(s * 0.21, 0, 0.86, 0.15, 0.13, 1.21, "steel", tilt=(0, s * 0.37, 0))

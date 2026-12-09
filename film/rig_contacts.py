@@ -2,7 +2,6 @@
 
 import math
 from itertools import combinations
-import bpy
 from mathutils import Matrix, Vector
 
 UP = Vector((0, 0, 1))
